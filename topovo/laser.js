@@ -517,6 +517,11 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         <div class="lz-ex-lauf" hidden><div class="laser-lade"><div class="laser-lade-balken"></div></div><p class="bb-note plain lz-ex-stand"></p></div>
         <div class="bb-actions knapp"><button type="button" class="maps lz-ex-los">Herunterladen</button></div>
         <p class="fine lz-ex-hinweis"></p>
+        <div class="lz-pdf-teil">
+          <p class="pal-label">Ansicht als PDF</p>
+          <p class="bb-sub">Das Bild, wie es gerade steht, auf A4 quer — alle KML-Punkte mit Nummer und eine Legende. Etwa als Festpunktübersicht für den Auftraggeber.</p>
+          <div class="bb-actions knapp"><button type="button" class="lz-pdf-los" data-ik="laden">PDF erstellen</button></div>
+        </div>
       </section>
     </aside>
     <!-- „<“ an der Kante der Leiste wie in Topovo (#leisteGriff): klappt sie zu und wieder auf -->
@@ -2519,6 +2524,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       hinweis(`KML-Höhen um ${zahl([...berichtigt.values()][0], 1)} m gesenkt: im Export als Ellipsoidhöhe auf Bessel (DB_REF) behandelt.`);
     }
     const symbole = new Map();          // Form + Farbe → Lagen
+    const pdfPunkte = [];               // für „Ansicht als PDF“: alle Punkte mit Namen, auch ohne Schild
     for (const o of liste) {
       if (o.art === 'p') {
         const x = o.pts[0][0] - d.mitte[0], y = o.pts[0][1] - d.mitte[1];
@@ -2532,6 +2538,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         symbole.get(k).push(p.x, p.y, p.z);
         punkte++;
         if (o.name && schilder.length < KML_NAMEN_MAX) schilder.push(schild(p, esc(o.name), 'kml', 'rechts'));
+        pdfPunkte.push({ p, name: o.name || '', form: o.form || 'kreis', farbe: o.farbe, gruppe: o.gruppe || '' });
       } else {
         for (const st of aufBoden(o.pts)) linien.push({ st, farbe: o.farbe, band: !!o.band });
       }
@@ -2552,7 +2559,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     gruppe.add(symGruppe);
     gruppe.add(linienGruppe);
     auflSzene.add(gruppe);
-    kmlAufl = { gruppe, schilder, anzahl: liste.length, punkte, linien, linienGruppe, symGruppe };
+    kmlAufl = { gruppe, schilder, anzahl: liste.length, punkte, linien, linienGruppe, symGruppe, pdfPunkte };
     /* Breite wie bei den Straßen (12.11.2026 gewünscht): 0 = Linie, sonst Band in Metern. Ohne
      * gemerkten Wert wie bisher: GPX-Tracks als Band (knapp 3 m bei einer Kachel, bei vier knapp 6 m —
      * die 1-px-Linie war am Handy kaum zu sehen), reine KML als Linie. */
@@ -2882,6 +2889,246 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     info.exportAbbrechen();
   });
   exWahlZeigen();
+
+  /* ---------- Ansicht als PDF (30.11.2026 gewünscht) ----------
+   * Für eine Festpunktübersicht: das Bild, wie es gerade steht, auf A4 quer, darauf jeder KML-Punkt
+   * als Symbol mit Nummer — auch die, deren Schild in der Ansicht fehlt. Steht der Platz neben dem
+   * Punkt schon voll, rückt die Nummer weiter weg und bekommt einen Strich. Rechts die Legende,
+   * unten die Quellen. Die Schilder der Achsen, Straßen und Messungen kommen an ihrer Stelle mit.
+   * pdf.js liegt nur in Topovo (nicht im PW-Viewer): ohne PdfDokument bleibt der Teil weg. */
+  let pdfFang = null;
+  const PDF_FORMEN = {
+    quadrat: [[3, 3], [13, 3], [13, 13], [3, 13]],
+    dreieck: [[8, 2.4], [14, 13.4], [2, 13.4]],
+    dreieckAb: [[8, 13.6], [2, 2.6], [14, 2.6]],
+    raute: [[8, 2], [14, 8], [8, 14], [2, 8]],
+    sechseck: [[8, 1.8], [13.4, 5], [13.4, 11], [8, 14.2], [2.6, 11], [2.6, 5]],
+    stern: [[8, 1.6], [9.9, 6], [14.6, 6.4], [11, 9.5], [12.1, 14.1], [8, 11.6], [3.9, 14.1], [5, 9.5], [1.4, 6.4], [6.1, 6]]
+  };
+  /** Symbol wie auf der Karte (KML_FORMEN in app.js), Mitte x, y, s = Punkt je Einheit des 16er-Rasters. */
+  function pdfSymbol(seite, form, farbe, x, y, s) {
+    const f = /^#[0-9a-f]{6}$/i.test(farbe || '') ? farbe : '#888888';
+    const pt = ([a, b]) => [x + (a - 8) * s, y + (b - 8) * s];
+    const kreis = r => Array.from({ length: 24 }, (_, i) => pt([8 + r * Math.cos(i / 24 * 2 * Math.PI), 8 + r * Math.sin(i / 24 * 2 * Math.PI)]));
+    if (form === 'kreuz' || form === 'plus') {
+      const l = form === 'kreuz' ? [[[3.6, 3.6], [12.4, 12.4]], [[12.4, 3.6], [3.6, 12.4]]] : [[[8, 2.6], [8, 13.4]], [[2.6, 8], [13.4, 8]]];
+      for (const [farbeL, b] of [['#ffffff', 4.4], [f, 2.4]]) for (const z of l) seite.linie(z.map(pt), { farbe: farbeL, breite: b * s });
+    } else if (form === 'ring') {
+      for (const [farbeL, b] of [['#ffffff', 4.4], [f, 2.4]]) seite.linie(kreis(4.6), { farbe: farbeL, breite: b * s, schliessen: true });
+    } else {
+      const umriss = PDF_FORMEN[form] ? PDF_FORMEN[form].map(pt) : kreis(5);
+      seite.linie(umriss, { farbe: '#ffffff', breite: 2 * s, schliessen: true });
+      seite.linie(umriss, { farbe: null, fuellung: f });
+    }
+  }
+  /** Lange Zeilen am Wortende umbrechen (Breite in Punkt). */
+  function pdfUmbrechen(text, breite, groesse) {
+    const zeilen = [];
+    let z = '';
+    for (const w of String(text).split(/\s+/)) {
+      const t = z ? z + ' ' + w : w;
+      if (z && pdfTextBreite(t, groesse) > breite) { zeilen.push(z); z = w; } else z = t;
+    }
+    if (z) zeilen.push(z);
+    return zeilen;
+  }
+  async function ansichtPdf() {
+    const knopf = $('.lz-pdf-los');
+    knopf.disabled = true;
+    knopf.textContent = 'PDF wird erstellt …';
+    try {
+      // Ein frisches Bild zeichnen und gleich danach abgreifen (der Puffer gilt nur bis zum nächsten)
+      const fang = await new Promise(fertig => {
+        pdfFang = () => {
+          const c = document.createElement('canvas');
+          c.width = flaeche.width; c.height = flaeche.height;
+          const g = c.getContext('2d');
+          g.fillStyle = '#ffffff';             // fürs Papier weiß statt des dunklen Viewer-Grunds
+          g.fillRect(0, 0, c.width, c.height);
+          g.drawImage(flaeche, 0, 0);
+          const punkte = [], q = new THREE.Vector3();
+          if (kmlAufl && kmlAufl.gruppe.visible && kmlAufl.symGruppe.visible !== false) {
+            for (const k of kmlAufl.pdfPunkte) {
+              q.set(k.p.x, k.p.y, k.p.z * ueber).project(kamera);
+              const fx = (q.x + 1) / 2, fy = (1 - q.y) / 2;
+              if (q.z >= 1 || fx < 0 || fx > 1 || fy < 0 || fy > 1) continue;
+              punkte.push({ ...k, fx, fy });
+            }
+          }
+          // Übrige Schilder (Strecke, Straße, Messung) an ihrer Stelle im Bild
+          const r = flaeche.getBoundingClientRect(), schilder = [];
+          for (const el of marken.children) {
+            if (el.hidden || el.classList.contains('kml')) continue;
+            const b = el.getBoundingClientRect(), text = el.textContent.trim();
+            if (!text || !b.width || getComputedStyle(el).display === 'none' || getComputedStyle(el).visibility === 'hidden') continue;
+            const fx = (b.left + b.width / 2 - r.left) / r.width, fy = (b.top + b.height / 2 - r.top) / r.height;
+            if (fx < 0 || fx > 1 || fy < 0 || fy > 1) continue;
+            schilder.push({ text, fx, fy });
+          }
+          /* Auf den Inhalt zuschneiden: ohne das Weiß rundherum wird die Wolke auf dem Blatt größer */
+          const px = g.getImageData(0, 0, c.width, c.height).data;
+          let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+          for (let y = 0; y < c.height; y += 2) {
+            for (let x = 0; x < c.width; x += 2) {
+              const i = (y * c.width + x) * 4;
+              if (px[i] + px[i + 1] + px[i + 2] < 750) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+            }
+          }
+          for (const k of [...punkte, ...schilder]) {
+            x0 = Math.min(x0, k.fx * c.width); x1 = Math.max(x1, k.fx * c.width);
+            y0 = Math.min(y0, k.fy * c.height); y1 = Math.max(y1, k.fy * c.height);
+          }
+          if (x1 <= x0 || y1 <= y0) { fertig({ c, punkte, schilder }); return; }
+          const rand = 0.04 * Math.max(x1 - x0, y1 - y0);
+          x0 = Math.max(0, Math.floor(x0 - rand)); y0 = Math.max(0, Math.floor(y0 - rand));
+          x1 = Math.min(c.width, Math.ceil(x1 + rand)); y1 = Math.min(c.height, Math.ceil(y1 + rand));
+          const zu = document.createElement('canvas');
+          zu.width = x1 - x0; zu.height = y1 - y0;
+          zu.getContext('2d').drawImage(c, x0, y0, zu.width, zu.height, 0, 0, zu.width, zu.height);
+          const neuLage = k => ({ ...k, fx: (k.fx * c.width - x0) / zu.width, fy: (k.fy * c.height - y0) / zu.height });
+          fertig({ c: zu, punkte: punkte.map(neuLage), schilder: schilder.map(neuLage) });
+        };
+        neu = true;
+      });
+      const jpeg = await new Promise(f => fang.c.toBlob(f, 'image/jpeg', 0.9));
+      if (!jpeg) throw new Error('Bild');
+      const dok = new PdfDokument({ titel: 'Festpunktübersicht' });
+      const S = dok.seite(), [B, H] = [S.breite, S.hoehe], RAND = 28, LEG = 180;
+      const TEXT = '#2c2c2a', FEIN = '#5f5e5a', RAHMEN = '#c9c7be';
+      // Kopf
+      S.text(RAND, RAND + 12, 'Festpunktübersicht', { groesse: 16, fett: true, farbe: TEXT });
+      const datum = new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+      const unter = [$('.lz-seite-unter').textContent, datum].filter(Boolean).join(' · ');
+      S.text(RAND, RAND + 26, unter, { groesse: 8.5, farbe: FEIN });
+      // Legende: je Symbol, Farbe und Gruppe ein Eintrag mit Anzahl
+      const gruppen = new Map();
+      for (const p of fang.punkte) {
+        const k = p.form + '|' + p.farbe + '|' + p.gruppe;
+        if (!gruppen.has(k)) gruppen.set(k, { ...p, n: 0 });
+        gruppen.get(k).n++;
+      }
+      const sortiert = [...gruppen.values()].sort((a, b) => String(a.gruppe).localeCompare(String(b.gruppe), 'de', { numeric: true })).slice(0, 24);
+      const anz = fang.punkte.length;
+      const angaben = [
+        anz ? `${anz} ${anz === 1 ? 'Punkt' : 'Punkte'} im Bild` : 'Keine KML-Punkte im Bild',
+        kamera === orthoKamera ? 'Parallelprojektion, nicht maßstäblich' : 'Schrägansicht aus der 3D-Punktwolke, nicht maßstäblich',
+        'Lage und Nummern aus der KML'
+      ];
+      /* Bild so groß es geht: Legende rechts (hohe Bilder) oder als Zeile darunter (breite Bilder —
+       * rechts blieb unter dem Bild ein Drittel der Seite leer). Gewählt wird, was das Bild größer macht. */
+      const fy0 = RAND + 38, unten = H - RAND - 30, ganz = B - 2 * RAND;
+      const eintragB = g => 15 + pdfTextBreite(`${g.gruppe || 'KML-Punkt'} (${g.n})`, 8) + 16;
+      let zeilen = 1, zx = 0;
+      for (const g of sortiert) { const w = eintragB(g); if (zx && zx + w > ganz) { zeilen++; zx = 0; } zx += w; }
+      const legH = 16 + zeilen * 13 + 14;
+      const mRechts = Math.min((ganz - LEG - 14) / fang.c.width, (unten - fy0) / fang.c.height);
+      const mUnten = Math.min(ganz / fang.c.width, (unten - fy0 - legH) / fang.c.height);
+      const legUnten = mUnten > mRechts * 1.05;
+      const masz = legUnten ? mUnten : mRechts, fw = legUnten ? ganz : ganz - LEG - 14;
+      const bw = fang.c.width * masz, bh = fang.c.height * masz;
+      const bx = RAND + (fw - bw) / 2, by = fy0;
+      S.bild(dok.bild(new Uint8Array(await jpeg.arrayBuffer())), bx, by, bw, bh);
+      S.rechteck(bx, by, bw, bh, { farbe: RAHMEN, breite: 0.6 });
+      // Schilder und Nummern: erst die Hindernisse (Symbole, fremde Schilder), dann jede Nummer an den ersten freien Platz
+      const SYM = 0.42, SYM_R = 5 * SYM + 1, GR = 6.5, HZ = GR + 2.4;
+      const belegt = [];
+      const frei = k => k.x >= bx + 1 && k.y >= by + 1 && k.x + k.w <= bx + bw - 1 && k.y + k.h <= by + bh - 1 &&
+        !belegt.some(o => k.x < o.x + o.w && o.x < k.x + k.w && k.y < o.y + o.h && o.y < k.y + k.h);
+      const pk = fang.punkte.map(p => ({ ...p, x: bx + p.fx * bw, y: by + p.fy * bh }));
+      for (const p of pk) belegt.push({ x: p.x - SYM_R, y: p.y - SYM_R, w: 2 * SYM_R, h: 2 * SYM_R });
+      const kasten = (x, y, text, fett) => {
+        const w = pdfTextBreite(text, GR, fett) + 3;
+        S.rechteck(x, y, w, HZ, { farbe: null, fuellung: '#ffffff' });
+        S.text(x + 1.5, y + HZ - 2.4, text, { groesse: GR, fett, farbe: TEXT });
+      };
+      // Fremde Schilder nur, wo sie weder Symbole noch einander verdecken (Strecke 5200/5201 lagen übereinander)
+      const schilder = [];
+      for (const s of fang.schilder) {
+        const w = pdfTextBreite(s.text, GR) + 3, k = { x: bx + s.fx * bw - w / 2, y: by + s.fy * bh - HZ / 2, w, h: HZ };
+        if (!frei(k)) continue;
+        belegt.push(k);
+        schilder.push({ ...k, text: s.text });
+      }
+      const striche = [], nummern = [];
+      for (const p of [...pk].sort((a, b) => a.y - b.y || a.x - b.x)) {
+        if (!p.name) continue;
+        const w = pdfTextBreite(p.name, GR, true) + 3;
+        let platz = null;
+        for (const st of [0, 1, 2, 3, 4, 5, 6, 8, 10]) {
+          const d = SYM_R + 0.5 + st * 7;
+          for (const [ox, oy] of [[d, -HZ / 2], [-d - w, -HZ / 2], [-w / 2, -d - HZ], [-w / 2, d], [d * 0.7, -d * 0.7 - HZ], [d * 0.7, d * 0.7], [-d * 0.7 - w, -d * 0.7 - HZ], [-d * 0.7 - w, d * 0.7]]) {
+            const k = { x: p.x + ox, y: p.y + oy, w, h: HZ };
+            if (frei(k)) { platz = { ...k, weit: st > 0 }; break; }
+          }
+          if (platz) break;
+        }
+        if (!platz) platz = { x: Math.min(p.x + SYM_R + 0.5, bx + bw - w - 1), y: p.y - HZ / 2, w, h: HZ, weit: false };
+        belegt.push(platz);
+        if (platz.weit) {
+          const zx = Math.max(platz.x, Math.min(p.x, platz.x + w)), zy = Math.max(platz.y, Math.min(p.y, platz.y + HZ));
+          striche.push([[p.x, p.y], [zx, zy]]);
+        }
+        nummern.push({ ...platz, text: p.name });
+      }
+      for (const l of striche) S.linie(l, { farbe: '#ffffff', breite: 1.4 });
+      for (const l of striche) S.linie(l, { farbe: '#2c2c2a', breite: 0.5 });
+      for (const s of schilder) kasten(s.x, s.y, s.text, false);
+      for (const p of pk) pdfSymbol(S, p.form, p.farbe, p.x, p.y, SYM);
+      for (const n of nummern) kasten(n.x, n.y, n.text, true);
+      if (legUnten) {
+        // Legende als Zeile unter dem Bild, Angaben darunter in einer Zeile
+        let ly = by + bh + 16, lx = RAND;
+        S.text(lx, ly, 'Legende', { groesse: 9, fett: true, farbe: TEXT });
+        lx += pdfTextBreite('Legende', 9, true) + 12;
+        const start = lx;
+        for (const g of sortiert) {
+          const w = eintragB(g);
+          if (lx > start && lx + w > RAND + ganz) { lx = start; ly += 13; }
+          pdfSymbol(S, g.form, g.farbe, lx + 5, ly - 2.8, 0.55);
+          const t = S.text(lx + 15, ly, g.gruppe || 'KML-Punkt', { groesse: 8, farbe: TEXT });
+          S.text(lx + 15 + t + 3, ly, `(${g.n})`, { groesse: 8, farbe: FEIN });
+          lx += w;
+        }
+        S.text(RAND, ly + 14, angaben.join(' · '), { groesse: 7.5, farbe: FEIN });
+      } else {
+        // Legende rechts
+        const lx = B - RAND - LEG;
+        let ly = fy0 + 8;
+        S.text(lx, ly, 'Legende', { groesse: 10, fett: true, farbe: TEXT });
+        ly += 16;
+        for (const g of sortiert) {
+          pdfSymbol(S, g.form, g.farbe, lx + 5, ly - 2.8, 0.55);
+          const zl = pdfUmbrechen(g.gruppe || 'KML-Punkt', LEG - 40, 8);
+          zl.forEach((z, i) => S.text(lx + 15, ly + i * 10, z, { groesse: 8, farbe: TEXT }));
+          S.text(lx + LEG, ly, String(g.n), { groesse: 8, farbe: FEIN, anker: 'end' });
+          ly += 10 * zl.length + 4;
+        }
+        ly += 6;
+        S.linie([[lx, ly], [lx + LEG, ly]], { farbe: RAHMEN, breite: 0.5 });
+        ly += 14;
+        for (const a of angaben) for (const z of pdfUmbrechen(a + '.', LEG, 7.5)) { S.text(lx, ly, z, { groesse: 7.5, farbe: FEIN }); ly += 10; }
+      }
+      // Fuß: Quellen (CC BY verlangt sie), Erzeugt mit
+      const quellen = ($('.lz-fuss-lang') ? $('.lz-fuss-lang').textContent : '').replace(/\s*ⓘ/, '').trim();
+      let qy = H - RAND - 14;
+      for (const z of pdfUmbrechen(quellen, B - 2 * RAND - 90, 6.5).slice(0, 2)) { S.text(RAND, qy, z, { groesse: 6.5, farbe: FEIN }); qy += 8.5; }
+      S.text(B - RAND, H - RAND - 14, 'Erstellt mit Topovo', { groesse: 6.5, farbe: FEIN, anker: 'end' });
+      const zz = n => String(n).padStart(2, '0'), j = new Date();
+      speichern(`Festpunktuebersicht_${j.getFullYear()}-${zz(j.getMonth() + 1)}-${zz(j.getDate())}.pdf`,
+        new Blob([await dok.bytes()], { type: 'application/pdf' }));
+    } catch (err) {
+      console.warn(err);
+      hinweis('Das PDF ließ sich nicht erstellen.');
+    } finally {
+      pdfFang = null;
+      knopf.disabled = false;
+      knopf.textContent = 'PDF erstellen';
+    }
+  }
+  if ($('.lz-pdf-los')) {
+    if (typeof PdfDokument === 'undefined') $('.lz-pdf-teil').remove();
+    else $('.lz-pdf-los').addEventListener('click', ansichtPdf);
+  }
 
   /* ---------- Bedienung ---------- */
   const tafel = $('.lz-tafel'), einst = $('.lz-einst');
@@ -3741,7 +3988,11 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (was === 'karte') return schliessen();
     if (was === 'heim') return heim();
     if (was === bereich && !seiteZu) seiteZu = true;
-    else { bereich = was; seiteZu = false; }
+    else {
+      // Weg vom Regen (Messen, Darstellung, Export): die Regenansicht endet gleich mit (30.11.2026 so gewünscht)
+      if (bereich === 'regen' && was !== 'regen' && regenModus) regenBeenden();
+      bereich = was; seiteZu = false;
+    }
     bereichZeigen();
   }));
   seiteGriff.addEventListener('click', () => { seiteZu = !seiteZu; bereichZeigen(); });
@@ -4206,6 +4457,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     renderer.render(auflSzene, kamera);
     renderer.render(messSzene, kamera);
     renderer.autoClear = true;
+    // „Ansicht als PDF“: gleich nach dem Zeichnen abgreifen, solange der Puffer noch steht
+    if (pdfFang) { const f = pdfFang; pdfFang = null; f(); }
     // Beschriftungen der Messungen an ihre Stelle im Bild
     const r = flaeche.getBoundingClientRect();
     // Griffe der Limitbox: an ihre Stelle, die Doppelpfeile in die Richtung ihrer Achse im Bild
