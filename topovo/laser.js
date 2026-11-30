@@ -339,7 +339,12 @@ const GEB_FS = `
       if (all(lessThanEqual(abs(b), boxHalb)) == (boxModus == 2)) discard;
     }
     // Am Umriss der Auswahl (Rechteck, Polygon, Kreis) abgeschnitten wie die Punkte (umrissMaske in laser.js)
-    if (umrissAn > 0.5 && texture2D(umrissTex, vLokal.xy / umrissSeite + 0.5).a < 0.5) discard;
+    /* Außerhalb des Quadrats ebenfalls weg: Die Maske klemmt am Rand (ClampToEdge), und beim Kreis berührt er
+     * die Kante — ein langes Gebäude lief dort als Streifen weit über die Scheibe hinaus (19.11.2026, Köln Hbf). */
+    if (umrissAn > 0.5) {
+      vec2 uvU = vLokal.xy / umrissSeite + 0.5;
+      if (any(lessThan(uvU, vec2(0.0))) || any(greaterThan(uvU, vec2(1.0))) || texture2D(umrissTex, uvU).a < 0.5) discard;
+    }
     float t = texelFetch(tiefe, ivec2(gl_FragCoord.xy), 0).r;
     if (t < 1.0 && linear(gl_FragCoord.z) > linear(t) + 0.3) discard;
     #ifdef DACHBILD
@@ -486,13 +491,20 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         </div>
         <p class="pal-label">Koordinaten</p>
         <div class="seg seg-paar" role="group" aria-label="Koordinaten">
-          <button type="button" class="seg-btn is-on" data-ex-ziel="utm">UTM32</button>
-          <button type="button" class="seg-btn" data-ex-ziel="3">DB_REF GK3</button>
-          <button type="button" class="seg-btn" data-ex-ziel="4">DB_REF GK4</button>
+          <button type="button" class="seg-btn is-on" data-ex-system="utm">UTM32</button>
+          <button type="button" class="seg-btn" data-ex-system="dbref">DB_REF</button>
+          <button type="button" class="seg-btn" data-ex-system="dhdn" title="DHDN über das BeTA2007-Gitter der AdV — für alte Gauß-Krüger-Pläne">DHDN</button>
+        </div>
+        <div class="seg seg-paar lz-ex-streifen" role="group" aria-label="Gauß-Krüger-Streifen" hidden>
+          <button type="button" class="seg-btn" data-ex-streifen="3">GK3 (9° O)</button>
+          <button type="button" class="seg-btn" data-ex-streifen="4">GK4 (12° O)</button>
         </div>
         <p class="pal-label">Gebäude</p>
         <button type="button" class="seg-btn lz-klasse lz-ex-geb" aria-pressed="false">
           <span class="lz-feld" style="background:#e4e7ec"></span><span class="lz-name">LoD2 als DXF dazu</span><small>aus</small></button>
+        <p class="pal-label">Luftbild</p>
+        <button type="button" class="seg-btn lz-klasse lz-ex-bild" aria-pressed="false" title="DOP20 auf den Ausschnitt geschnitten, mit Worldfile und .prj — in Civil mit MAPIINSERT">
+          <span class="lz-feld" style="background:#7d8a6a"></span><span class="lz-name">DOP20 als Bild dazu</span><small>aus</small></button>
         <p class="bb-sub lz-ex-umfang"></p>
         <div class="lz-ex-lauf" hidden><div class="laser-lade"><div class="laser-lade-balken"></div></div><p class="bb-note plain lz-ex-stand"></p></div>
         <div class="bb-actions knapp"><button type="button" class="maps lz-ex-los">Herunterladen</button></div>
@@ -559,29 +571,62 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         <button type="button" class="seg-btn" data-stil="gelaende" data-ik="neigung" title="Geländeanalyse: nur der Boden, nach Neigung gefärbt, mit Höhenlinien">Neigung</button>
         <button type="button" class="seg-btn" data-stil="modell" data-ik="haus" title="Weißes Massenmodell: Gelände, Gebäude und Bäume auf einem Sockel — mit der Auswahl „Kreis“ eine runde Scheibe">Modell</button>
       </div>
-      <!-- Punkte oder Gelände als Fläche (nur mit Bodenraster, d.gitter) -->
-      <div class="seg seg-paar lz-darstellung" role="group" aria-label="Darstellung" hidden>
-        <button type="button" class="seg-btn is-on" data-darstellung="punkte" data-ik="punkte">Punkte</button>
-        <button type="button" class="seg-btn" data-darstellung="gelaende" data-ik="berg">Gelände</button>
-      </div>
       <label class="slider-row lz-oben">Punktgröße
         <input type="range" class="lz-groesse" min="5" max="400" step="5" value="25">
         <span class="slider-val lz-groesse-wert"></span>
       </label>
-      <details class="sheet-sec" open>
-        <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5s-6 6.5-6 10.5a6 6 0 0 0 12 0c0-4-6-10.5-6-10.5z"/></svg><h2>Färbung</h2></summary>
+      <!-- Abschnitte nach dem, was man sieht (19.11.2026 so umgebaut): Gelände, Punkte, Gebäude und
+           Bäume, Licht, auf dem Boden, Ansicht. Jedes Preset ist nur eine Stellung dieser Schalter (STILE). -->
+      <details class="sheet-sec" data-abschnitt="gelaende" open>
+        <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 19 8.5 9l4 6 3-4 6 8z"/></svg><h2>Gelände</h2></summary>
+        <!-- Punkte oder Gelände als Fläche (nur mit Bodenraster, d.gitter) -->
+        <div class="lz-darstellung" hidden>
+          <p class="pal-label">Boden als</p>
+          <div class="seg seg-paar" role="group" aria-label="Boden als">
+            <button type="button" class="seg-btn is-on" data-darstellung="punkte" data-ik="punkte">Punkte</button>
+            <button type="button" class="seg-btn" data-darstellung="gelaende" data-ik="berg">Fläche</button>
+          </div>
+        </div>
+        <p class="pal-label">Färbung</p>
         <div class="seg seg-paar lz-faerbung" role="group" aria-label="Färbung">
           <button type="button" class="seg-btn" data-faerbung="rgb" data-ik="farbe">Farbe</button>
           <button type="button" class="seg-btn is-on" data-faerbung="klasse" data-ik="klasse">Klasse</button>
           <button type="button" class="seg-btn" data-faerbung="hoehe" data-ik="hoehe">Höhe</button>
           <button type="button" class="seg-btn" data-faerbung="intensitaet" data-ik="intensitaet">Intensität</button>
           <button type="button" class="seg-btn" data-faerbung="normalen" data-ik="normalen">Normalen</button>
+          <button type="button" class="seg-btn" data-faerbung="weiss" data-ik="weiss" title="Weiß, die Form macht das Licht — wie ein Architekturmodell">Weiß</button>
           <button type="button" class="seg-btn" data-faerbung="neigung" data-ik="neigung">Neigung</button>
           <button type="button" class="seg-btn" data-faerbung="luftbild" data-ik="foto">Luftbild</button>
         </div>
+        <div class="lz-klassen lz-gel-extra">
+          <button type="button" class="seg-btn lz-klasse" data-effekt="linien" data-ik="linien" aria-pressed="false"><span class="lz-name">Höhenlinien</span><small></small></button>
+          <button type="button" class="seg-btn lz-klasse lz-sockel" data-ik="wuerfel" aria-pressed="false" title="Unterbau um den Umriss der Auswahl — beim Kreis eine runde Scheibe"><span class="lz-name">Sockel</span><small></small></button>
+        </div>
       </details>
-      <details class="sheet-sec">
-        <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.2 5.6 5.8.4-4.5 3.7 1.5 5.8-5-3.2-5 3.2 1.5-5.8L4 9.5l5.8-.4z"/></svg><h2>Effekte</h2></summary>
+      <details class="sheet-sec" data-abschnitt="punkte" open>
+        <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle class="voll" cx="6" cy="8" r="1.6"/><circle class="voll" cx="12" cy="6" r="1.6"/><circle class="voll" cx="18" cy="9" r="1.6"/><circle class="voll" cx="8" cy="14" r="1.6"/><circle class="voll" cx="15" cy="15" r="1.6"/><circle class="voll" cx="11" cy="19.5" r="1.6"/></svg><h2>Punkte</h2></summary>
+        <div class="lz-klassen">
+          <button type="button" class="seg-btn lz-klasse" data-effekt="kugeln" data-ik="kugeln" aria-pressed="false" title="Punkte als kleine Kugeln mit Tiefe statt flacher Scheiben"><span class="lz-name">Kugeln</span></button>
+        </div>
+        <p class="pal-label lz-klassen-titel">Klassen</p>
+        <div class="lz-klassen lz-klassenliste lz-klassen-titel"></div>
+      </details>
+      <details class="sheet-sec lz-geb-titel" data-abschnitt="gebaeude">
+        <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20V10l5-4 5 4v10zM13.5 20v-7l3.5-3 3.5 3v7M2.5 20h19"/></svg><h2>Gebäude und Bäume</h2></summary>
+        <div class="lz-stapel">
+          <button type="button" class="seg-btn lz-klasse lz-geb" aria-pressed="false">
+            <span class="lz-feld" style="background:#e4e7ec"></span><span class="lz-name">3D-Gebäudemodell LoD2</span><small></small></button>
+          <div class="seg seg-drei lz-geb-dach" role="group" aria-label="Aussehen der Gebäude" hidden>
+            <button type="button" class="seg-btn is-on" data-dach="glas" data-ik="haus" title="Grau und halb durchsichtig — die Punkte dahinter bleiben sichtbar">Glas</button>
+            <button type="button" class="seg-btn" data-dach="weiss" data-ik="weiss" title="Weiß und deckend wie ein Architekturmodell">Weiß</button>
+            <button type="button" class="seg-btn" data-dach="luftbild" data-ik="foto" title="Dachflächen in den Farben des Luftbilds (DOP20), Wände bleiben grau">Luftbild</button>
+          </div>
+          <button type="button" class="seg-btn lz-klasse lz-baeume" aria-pressed="false" title="Einzelbäume aus den Laserpunkten über dem Boden erkannt">
+            <span class="lz-feld" style="background:${BAUM_FARBE}"></span><span class="lz-name">Bäume</span><small>aus</small></button>
+        </div>
+      </details>
+      <details class="sheet-sec" data-abschnitt="licht">
+        <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg><h2>Licht</h2></summary>
         <label class="slider-row">Schatten
           <input type="range" class="lz-licht" min="0" max="100" step="5" value="50">
           <span class="slider-val lz-licht-wert"></span>
@@ -590,25 +635,13 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
           <input type="range" class="lz-edl" min="0" max="100" step="5" value="40">
           <span class="slider-val lz-edl-wert"></span>
         </label>
-        <div class="lz-klassen lz-effekte">
-          <button type="button" class="seg-btn lz-klasse" data-effekt="verdeckung" data-ik="verdeckung" aria-pressed="false"><span class="lz-name">Verdeckung</span></button>
-          <button type="button" class="seg-btn lz-klasse" data-effekt="kugeln" data-ik="kugeln" aria-pressed="false"><span class="lz-name">Kugeln</span></button>
-          <button type="button" class="seg-btn lz-klasse" data-effekt="linien" data-ik="linien" aria-pressed="false"><span class="lz-name">Höhenlinien</span><small></small></button>
+        <div class="lz-klassen">
+          <button type="button" class="seg-btn lz-klasse" data-effekt="verdeckung" data-ik="verdeckung" aria-pressed="false" title="Dunkelt Ecken und Winkel ab (Umgebungsverdeckung)"><span class="lz-name">Verdeckung</span></button>
         </div>
       </details>
-      <details class="sheet-sec lz-klassen-titel" open>
-        <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></svg><h2>Klassen</h2></summary>
-        <div class="lz-klassen lz-klassenliste"></div>
-      </details>
-      <details class="sheet-sec lz-aufl-titel">
-        <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l9 4.5-9 4.5L3 8zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5"/></svg><h2>Auflagen</h2></summary>
+      <details class="sheet-sec lz-aufl-titel" data-abschnitt="boden">
+        <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l9 4.5-9 4.5L3 8zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5"/></svg><h2>Auf dem Boden</h2></summary>
         <div class="lz-klassen lz-aufl">
-          <button type="button" class="seg-btn lz-klasse lz-geb" aria-pressed="false">
-            <span class="lz-feld" style="background:#e4e7ec"></span><span class="lz-name">3D-Gebäudemodell LoD2</span><small></small></button>
-          <div class="seg seg-paar lz-geb-dach" role="group" aria-label="Dächer" hidden>
-            <button type="button" class="seg-btn is-on" data-dach="grau" data-ik="haus">Dächer grau</button>
-            <button type="button" class="seg-btn" data-dach="luftbild" data-ik="foto" title="Dachflächen in den Farben des Luftbilds (DOP20), Wände bleiben grau">Dächer Luftbild</button>
-          </div>
           <button type="button" class="seg-btn lz-klasse lz-achsen" aria-pressed="false">
             <span class="lz-feld" style="background:${ACHS_FARBE}"></span><span class="lz-name">Streckenachsen</span><small></small></button>
           <button type="button" class="seg-btn lz-klasse lz-strassen" aria-pressed="false">
@@ -617,21 +650,21 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
             <input type="range" class="lz-str-breite-regler" min="0" max="10" step="0.5" value="0">
             <span class="slider-val lz-str-breite-wert">Linie</span>
           </label>
-          <button type="button" class="seg-btn lz-klasse lz-kataster" aria-pressed="false">
-            <span class="lz-feld" style="background:#ffd60a"></span><span class="lz-name">Kataster</span><small>aus</small></button>
-          <button type="button" class="seg-btn lz-klasse lz-baeume" aria-pressed="false" title="Einzelbäume aus den Laserpunkten über dem Boden erkannt">
-            <span class="lz-feld" style="background:${BAUM_FARBE}"></span><span class="lz-name">Bäume</span><small>aus</small></button>
+          <button type="button" class="seg-btn lz-klasse lz-kataster" aria-pressed="false" title="Lange drücken oder Rechtsklick: Farbe">
+            <span class="lz-feld" style="background:#ffd60a"></span><span class="lz-name">Kataster<svg class="ifg-wahl-zeichen" viewBox="0 0 10 9" aria-hidden="true"><path d="M0 1.5h10M0 4.5h10M0 7.5h10"/></svg></span><small>aus</small></button>
+          <div class="lz-wahl lz-kat-wahl" hidden></div>
           <button type="button" class="seg-btn lz-klasse lz-gipfel" aria-pressed="false" hidden>
             <span class="lz-feld" style="background:#ffffff"></span><span class="lz-name">Gipfel</span><small></small></button>
-          <button type="button" class="seg-btn lz-klasse lz-kml" aria-pressed="false" hidden>
-            <span class="lz-feld" style="background:#ffffff"></span><span class="lz-name">KML/GPX</span><small></small></button>
+          <button type="button" class="seg-btn lz-klasse lz-kml" aria-pressed="false" hidden title="Lange drücken oder Rechtsklick: Symbol, Farbe, Namen">
+            <span class="lz-feld" style="background:#ffffff"></span><span class="lz-name">KML/GPX<svg class="ifg-wahl-zeichen" viewBox="0 0 10 9" aria-hidden="true"><path d="M0 1.5h10M0 4.5h10M0 7.5h10"/></svg></span><small></small></button>
+          <div class="lz-wahl lz-kml-wahl" hidden></div>
           <label class="slider-row lz-str-breite lz-kml-breite" hidden>Breite
             <input type="range" class="lz-kml-breite-regler" min="0" max="10" step="0.5" value="0">
             <span class="slider-val lz-kml-breite-wert">Linie</span>
           </label>
         </div>
       </details>
-      <details class="sheet-sec">
+      <details class="sheet-sec" data-abschnitt="ansicht">
         <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg><h2>Ansicht</h2></summary>
         <p class="pal-label">Kamera</p>
         <div class="seg seg-paar" role="group" aria-label="Kamera">
@@ -645,7 +678,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
           <button type="button" class="seg-btn" data-grund="weiss" data-ik="weiss">Weiß</button>
         </div>
       </details>
-      <details class="sheet-sec">
+      <details class="sheet-sec" data-abschnitt="ausschnitt">
         <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 10.8v5.7"/><circle class="voll" cx="12" cy="7.8" r="1.1"/></svg><h2>Ausschnitt</h2></summary>
         <div class="lz-info"></div>
       </details>
@@ -704,12 +737,15 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   // Drohnenwolken ohne Klassen (alles Klasse 0): Farbe statt einer einzigen Klassenfarbe
   if (d.rgb && d.klassen.length < 2) weg('[data-faerbung="klasse"], .lz-klassen-titel');
   if (!info.luftbild) weg('[data-faerbung="luftbild"]');
-  if (!info.gebaeude) weg('.lz-geb');
-  if (!info.gebaeude || !info.luftbild) weg('.lz-geb-dach');
+  if (!info.gebaeude) weg('.lz-geb, .lz-geb-dach');
+  if (!info.luftbild) weg('[data-dach="luftbild"]');
   if (!info.achsen) weg('.lz-achsen');
   if (!info.strassen) weg('.lz-strassen');
   if (!info.kataster) weg('.lz-kataster');
   if (!d.klassen.some(([k]) => BAUM_KLASSEN.has(k)) || !d.klassen.some(([k]) => BODEN.has(k))) weg('.lz-baeume');
+  if (!info.gebaeude && $('.lz-baeume').hidden) weg('.lz-geb-titel');
+  // Sockel braucht Boden (Drohnenwolken ohne Klassen: keiner)
+  if (!d.klassen.some(([k]) => BODEN.has(k))) weg('.lz-sockel');
   if (!info.gebaeude && !info.achsen && !info.kml && !info.strassen && !info.gipfel && !info.kataster) weg('.lz-aufl-titel');
   if (!info.exportieren) weg('[data-lz="export"], [data-bereich="export"]');
   if (!info.utm) weg('.lz-ort');
@@ -721,7 +757,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * ganze Breite. Nach den sichtbaren gezählt — :nth-child zählt ausgeblendete
    * mit, dann stand „Neigung“ allein und „Luftbild“ breit darunter. */
   const breitSetzen = () => wurzel.querySelectorAll('.lz-faerbung, .lz-klassen').forEach(g => {
-    const da = [...g.children].filter(el => !el.hidden && !el.classList.contains('lz-geb') && !el.classList.contains('lz-geb-dach'));
+    const da = [...g.children].filter(el => !el.hidden && !el.classList.contains('lz-geb') && !el.classList.contains('lz-geb-dach') && !el.classList.contains('lz-wahl'));
     g.querySelectorAll('.breit').forEach(el => el.classList.remove('breit'));
     if (da.length % 2) da[da.length - 1].classList.add('breit');
   });
@@ -934,7 +970,6 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * Siehe GEL_VS. Nur, wenn der Worker ein Bodenraster mitgeschickt hat (Topovo, nicht der PW-Viewer). */
   const G = d.gitter || null;
   let gelaende = null, darstellung = 'punkte';
-  let modellLook = false;     // Preset „Modell“: Gelände, Gebäude, Bäume weiß (modellSetzen)
   if (G) {
     const N = G.nx * G.ny, hd = new Float32Array(N * 2);
     for (let c = 0; c < N; c++) { hd[2 * c] = G.art[c] === 2 ? 0 : G.z[c]; hd[2 * c + 1] = G.art[c]; }
@@ -999,7 +1034,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     } else if (faerbung === 'hoehe') u.modus.value = 1;
     else if (faerbung === 'klasse') { u.modus.value = 3; u.grundFarbe.value.copy(klassenFarben.get(2) || new THREE.Color(klasseFarbe(2))); }
     else if (faerbung === 'neigung') u.modus.value = 4;
-    else { u.modus.value = 0; const w = modellLook ? 0.94 : 0.82; u.grundFarbe.value.setRGB(w, w, w); }
+    else { u.modus.value = 0; const w = faerbung === 'weiss' ? 0.94 : 0.82; u.grundFarbe.value.setRGB(w, w, w); }
     neu = true;
   }
 
@@ -1023,6 +1058,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         const grad = Math.acos(Math.min(1, Math.abs(nz) / (Math.hypot(nx, ny, nz) || 1))) * 180 / Math.PI;
         const t = Math.min(1, grad / 45);
         c = t < 0.5 ? tmp.copy(NEIG[0]).lerp(NEIG[1], t * 2) : tmp.copy(NEIG[1]).lerp(NEIG[2], t * 2 - 1);
+      } else if (faerbung === 'weiss') {
+        c = tmp.setRGB(0.94, 0.94, 0.94);
       } else if (faerbung === 'normalen') {
         /* Grau, das Licht macht die Form — wie das Schräglicht der BVV. Die
          * Richtung als Farbe (CloudCompare) war fast überall lila: Fast alles
@@ -1498,7 +1535,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   /* ---------- Gebäude (LoD2) ----------
    * Aus gebaeude.js über app.js (laserGebaeude), dort samt Vorrat auf dem
    * Gerät. Gelesen sind nur die Dachflächen: Wände entstehen unter jeder
-   * Dachkante, die kein zweites Dach teilt, bis HoeheGrund hinunter. Gebäude
+   * Dachkante, die kein zweites Dach teilt, bis HoeheGrund hinunter (NRW: tiefster Punkt der
+   * Grund- bzw. Wandflächen, gz). Gebäude
    * am Rand des Ausschnitts bleiben ganz. */
   let geb = null, gebLaeuft = false;
   const gebKnopf = $('.lz-geb');
@@ -1554,7 +1592,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   }
   /** Höhe des Geländes am Gebäude: aus dem LoD2, sonst vom Laserboden (nur im Ausschnitt). */
   function grundVon(b, top) {
-    const grund = b.gr ?? (b.h ? top - b.h : null);
+    const grund = b.gr ?? b.gz ?? (b.h ? top - b.h : null);
     if (grund != null) return grund;
     const x = (b.bb[0] + b.bb[2]) / 2 - d.mitte[0], y = (b.bb[1] + b.bb[3]) / 2 - d.mitte[1];
     const bh = Math.abs(x) <= halb && Math.abs(y) <= halb ? bodenHoehe(x, y) : null;
@@ -1584,7 +1622,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     gebKnopf.classList.toggle('is-on', an);
     gebKnopf.setAttribute('aria-pressed', String(an));
     if (geb) geb.gruppe.visible = an;
-    if (info.luftbild) $('.lz-geb-dach').hidden = !an;
+    $('.lz-geb-dach').hidden = !an;
     gebKnopf.querySelector('small').textContent = !an ? 'aus' : `${geb.anzahl.toLocaleString('de-DE')} Gebäude`;
     neu = true;
   }
@@ -1592,15 +1630,24 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * als Textur senkrecht von oben. Das DOP ist kein True-Ortho — hohe Dächer sind
    * etwas zur Seite versetzt, am Rand sieht man dann Hof oder Nachbardach. */
   let dachBild = false, dachTextur = null;
+  /* Aussehen der Gebäude (19.11.2026 als Wahl, vorher versteckt im Preset „Modell“):
+   * Glas = grau, halb durchsichtig; Weiß = deckend wie ein Architekturmodell; Luftbild = Dächer im DOP20. */
+  let gebArt = 'glas';
   async function dachSetzen(art) {
+    if (art === 'grau') art = 'glas';            // gemerkt vor dem 19.11.2026
     const knoepfe = wurzel.querySelectorAll('[data-dach]');
     if (art === 'luftbild' && !luftbildFlaeche) {
       const b = $('[data-dach="luftbild"]');
       if (luftbild && !luftbildLaeuft) luftbild = null;       // schon geholt, aber ohne Bild
       const ok = await luftbildLaden(b);
-      b.textContent = 'Dächer Luftbild';
+      b.textContent = 'Luftbild';
       if (!ok || !luftbildFlaeche || !laeuft) return;
     }
+    gebArt = art;
+    const weiss = art === 'weiss';
+    gebFlaecheMat.uniforms.farbe.value.setRGB(...(weiss ? [0.95, 0.95, 0.94] : [0.86, 0.88, 0.92]));
+    gebFlaecheMat.uniforms.deckung.value = weiss ? 1 : 0.5;
+    gebKanteMat.uniforms.deckung.value = weiss ? 0.35 : 0.9;
     dachBild = art === 'luftbild';
     knoepfe.forEach(x => x.classList.toggle('is-on', x.dataset.dach === art));
     if (dachBild && !dachTextur) {
@@ -1840,8 +1887,9 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   if (baumKnopf) baumKnopf.addEventListener('click', () => baeumeZeigen(!(baeume && baeume.gruppe.visible)));
 
   /* ---------- Modell (Preset) ----------
-   * Weißes Massenmodell wie ein Architekturmodell: Gelände, Gebäude und Bäume hell und deckend,
-   * dazu ein Sockel um den Umriss der Auswahl (beim Kreis eine runde Scheibe). */
+   * Weißes Massenmodell wie ein Architekturmodell: Färbung „Weiß“, Gebäude „Weiß“, Bäume, dazu der
+   * Sockel um den Umriss der Auswahl (beim Kreis eine runde Scheibe) — seit 19.11.2026 alles einzeln
+   * in der Tafel schaltbar, das Preset stellt nur diese Schalter. */
   const SOCKEL_FARBE = new THREE.Color(0.80, 0.80, 0.80);
   const sockelMat = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, depthWrite: true, side: THREE.DoubleSide,
     uniforms: { ...gebUniforms(), kante: { value: 0 }, deckung: { value: 1 }, farbe: { value: SOCKEL_FARBE } } });
@@ -1895,17 +1943,16 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     gebSzene.add(m);
     return m;
   }
-  function modellSetzen(an) {
-    if (an === modellLook) return;
-    modellLook = an;
-    gebFlaecheMat.uniforms.farbe.value.setRGB(...(an ? [0.95, 0.95, 0.94] : [0.86, 0.88, 0.92]));
-    gebFlaecheMat.uniforms.deckung.value = an ? 1 : 0.5;
-    gebKanteMat.uniforms.deckung.value = an ? 0.35 : 0.9;
+  const sockelKnopf = $('.lz-sockel');
+  function sockelSetzen(an) {
     if (an && !sockel) sockel = sockelBauen();
+    if (an && !sockel) { hinweis('Für einen Sockel fehlt am Rand der Boden.'); an = false; }
     if (sockel) sockel.visible = an;
-    gelFaerben();
+    sockelKnopf.classList.toggle('is-on', an);
+    sockelKnopf.setAttribute('aria-pressed', String(an));
     neu = true;
   }
+  sockelKnopf.addEventListener('click', () => sockelSetzen(!(sockel && sockel.visible)));
 
   /* ---------- Auflagen: Streckenachsen, KML, gesuchte Stelle ----------
    * Alles kommt zweidimensional aus app.js (laserAchsen, laserKml: UTM32) und
@@ -1921,36 +1968,102 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   let achsen = null, kmlAufl = null, zielAufl = null, strassen = null, kataster = null, katLaedt = false;
   const achsKnopf = $('.lz-achsen'), kmlKnopf = $('.lz-kml'), strKnopf = $('.lz-strassen');
 
-  /** Linienzug in UTM32 → Stücke auf dem Boden (Vector3, lokal), auf den Ausschnitt beschnitten. */
-  function aufBoden(pts) {
+  /** Linienzug in UTM32 → Stücke auf dem Boden (Vector3, lokal), auf den Ausschnitt beschnitten.
+   *  Für Achsen und Wege (30.11.2026 gewünscht) mit Ausgleich, damit sie über ausgesparte Brücken
+   *  hinweglaufen statt ins Tal zu stürzen: steig = größte Steigung (sonst ungeglättet), luecke = so
+   *  lange Stücke ohne Boden (Fluss unter der Brücke) werden geradlinig überbrückt, bruecke = das
+   *  ganze Stück ist eine Brücke (OSM) und läuft gerade von Widerlager zu Widerlager. */
+  function aufBoden(pts, { steig = Infinity, luecke = 0, bruecke = false } = {}) {
     const stuecke = [];
     let lauf = [];
+    const ab = () => { if (lauf.length > 1) stuecke.push(...ausgleichen(lauf, steig, luecke, bruecke)); lauf = []; };
     const setzen = (x, y) => {
-      const b = Math.abs(x) <= halb && Math.abs(y) <= halb ? bodenHoehe(x, y) : null;
-      if (b) { lauf.push(new THREE.Vector3(x, y, b.z + ANHEBEN)); return; }
-      if (lauf.length > 1) stuecke.push(lauf);
-      lauf = [];
+      if (Math.abs(x) > halb || Math.abs(y) > halb) { ab(); return; }
+      const b = bodenHoehe(x, y);
+      lauf.push({ x, y, z: b ? b.z : NaN });
     };
     for (let i = 0; i < pts.length; i++) {
       const x = pts[i][0] - d.mitte[0], y = pts[i][1] - d.mitte[1];
       if (i === 0) { setzen(x, y); continue; }
       const x0 = pts[i - 1][0] - d.mitte[0], y0 = pts[i - 1][1] - d.mitte[1];
       // Kanten ganz außerhalb überspringen, ohne sie abzutasten
-      if (Math.max(x0, x) < -halb || Math.min(x0, x) > halb || Math.max(y0, y) < -halb || Math.min(y0, y) > halb) {
-        if (lauf.length > 1) stuecke.push(lauf);
-        lauf = [];
-        continue;
-      }
+      if (Math.max(x0, x) < -halb || Math.min(x0, x) > halb || Math.max(y0, y) < -halb || Math.min(y0, y) > halb) { ab(); continue; }
       const teile = Math.max(1, Math.ceil(Math.hypot(x - x0, y - y0) / SCHRITT));
       for (let k = 1; k <= teile; k++) setzen(x0 + (x - x0) * k / teile, y0 + (y - y0) * k / teile);
     }
-    if (lauf.length > 1) stuecke.push(lauf);
+    ab();
     return stuecke;
   }
+  /** Ein abgetasteter Lauf [{x, y, z (NaN = kein Boden)}] → Stücke aus Vector3, ausgeglichen (siehe aufBoden). */
+  function ausgleichen(lauf, steig, luecke, bruecke) {
+    const n = lauf.length, s = new Float64Array(n), z = Float64Array.from(lauf, p => p.z);
+    for (let i = 1; i < n; i++) s[i] = s[i - 1] + Math.hypot(lauf[i].x - lauf[i - 1].x, lauf[i].y - lauf[i - 1].y);
+    const gerade = (a, b) => { for (let i = a + 1; i < b; i++) z[i] = z[a] + (z[b] - z[a]) * (s[i] - s[a]) / (s[b] - s[a] || 1); };
+    // Kurze Lücken ohne Boden geradlinig schließen, lange trennen
+    const teile = [];
+    let von = -1;
+    for (let i = 0; i < n; i++) {
+      if (Number.isNaN(z[i])) continue;
+      if (von < 0) { von = i; continue; }
+      const vorher = i - 1;
+      if (Number.isNaN(z[vorher])) {
+        let l = vorher;
+        while (Number.isNaN(z[l])) l--;
+        if (s[i] - s[l] <= luecke) gerade(l, i);
+        else { teile.push([von, l]); von = i; }
+      }
+    }
+    if (von >= 0) {
+      let e = n - 1;
+      while (Number.isNaN(z[e])) e--;
+      teile.push([von, e]);
+    }
+    const raus = [];
+    for (const [a, e] of teile) {
+      if (e <= a) continue;
+      if (bruecke) gerade(a, e);
+      else if (Number.isFinite(steig)) {
+        /* Hülle mit höchstens „steig“ von beiden Seiten: wo der Boden tiefer liegt (Brücke ausgespart,
+         * Bach im Durchlass), läuft die Linie gerade vom letzten zum nächsten Punkt, der wieder trägt. */
+        const vor = new Float64Array(e - a + 1), rueck = new Float64Array(e - a + 1);
+        vor[0] = z[a];
+        for (let i = a + 1; i <= e; i++) vor[i - a] = Math.max(z[i], vor[i - a - 1] - steig * (s[i] - s[i - 1]));
+        rueck[e - a] = z[e];
+        for (let i = e - 1; i >= a; i--) rueck[i - a] = Math.max(z[i], rueck[i - a + 1] - steig * (s[i + 1] - s[i]));
+        let i = a;
+        while (i <= e) {
+          if (Math.min(vor[i - a], rueck[i - a]) - z[i] <= 0.3) { i++; continue; }
+          let j = i;
+          while (j + 1 <= e && Math.min(vor[j + 1 - a], rueck[j + 1 - a]) - z[j + 1] > 0.3) j++;
+          if (i > a && j < e) gerade(i - 1, j + 1);
+          else for (let k = i; k <= j; k++) z[k] = Math.min(vor[k - a], rueck[k - a]);
+          i = j + 1;
+        }
+      }
+      raus.push(lauf.slice(a, e + 1).map((p, k) => new THREE.Vector3(p.x, p.y, z[a + k] + ANHEBEN)));
+    }
+    return raus;
+  }
+  /* Größte Steigung für den Ausgleich: Bahn 6 %, Straßen nach Stufe (Haupt, Neben, Weg) */
+  const ACHS_AUSGLEICH = { steig: 0.06, luecke: 150 };
+  const STR_AUSGLEICH = [0.12, 0.18, 0.3].map(steig => ({ steig, luecke: 150 }));
   function auflLinie(punkte, mat) {
     const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(punkte), mat);
     l.renderOrder = 5;
     return l;
+  }
+  /** Tippen schaltet, langer Druck (500 ms) oder Rechtsklick ruft lang() — wie die Auflagen der Karte. */
+  function langDruck(knopf, lang) {
+    let timer = 0, war = false;
+    knopf.addEventListener('pointerdown', ev => {
+      war = false;
+      clearTimeout(timer);
+      if (ev.button === 0) timer = setTimeout(() => { war = true; lang(); }, 500);
+    });
+    for (const t of ['pointerup', 'pointerleave', 'pointercancel']) knopf.addEventListener(t, () => clearTimeout(timer));
+    knopf.addEventListener('contextmenu', ev => { ev.preventDefault(); clearTimeout(timer); war = true; lang(); });
+    // Der Klick nach einem langen Druck schaltet nicht
+    knopf.addEventListener('click', ev => { if (war) { war = false; ev.stopImmediatePropagation(); } }, true);
   }
   function auflZeigen(a, knopf, an, text) {
     knopf.classList.toggle('is-on', an);
@@ -1977,7 +2090,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     achsKnopf.classList.remove('laedt');
     const gruppe = new THREE.Group(), schilder = [], laengste = new Map();
     for (const a of liste) {
-      for (const st of aufBoden(a.pts)) {
+      for (const st of aufBoden(a.pts, ACHS_AUSGLEICH)) {
         gruppe.add(auflLinie(st, achsMat));
         const l = st.length;
         if (!laengste.has(a.nr) || laengste.get(a.nr).length < l) laengste.set(a.nr, st);
@@ -2086,12 +2199,12 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     strKnopf.classList.remove('laedt');
     if (!liste) { strKnopf.querySelector('small').textContent = 'aus'; hinweis('Das Straßennetz ließ sich nicht laden.'); return; }
     const gruppe = new THREE.Group(), schilder = [], stuecke = [];
-    for (const s of liste.strassen) for (const st of aufBoden(s.pts)) stuecke.push({ stufe: s.stufe, st });
+    for (const s of liste.strassen) for (const st of aufBoden(s.pts, { ...STR_AUSGLEICH[s.stufe], bruecke: !!s.bruecke })) stuecke.push({ stufe: s.stufe, st });
     /* Je Name das längste Stück und die wichtigste Stufe. Reihenfolge = Vorrang beim Entzerren
      * (strNamenSetzen): Hauptstraßen vor Nebenstraßen vor Wegen, darin die längeren zuerst. */
     const laengste = new Map();
     for (const nm of liste.namen) {
-      for (const st of aufBoden(nm.pts)) {
+      for (const st of aufBoden(nm.pts, STR_AUSGLEICH[nm.stufe ?? 2])) {
         const da = laengste.get(nm.name);
         if (!da || da.st.length < st.length) laengste.set(nm.name, { st, stufe: Math.min(nm.stufe ?? 2, da ? da.stufe : 2) });
         else da.stufe = Math.min(da.stufe, nm.stufe ?? 2);
@@ -2123,7 +2236,35 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * unsichtbar). Seit 17.11.2026 färbt es die Punkte und das Gelände selbst (Shader, katTex) wie das
    * Luftbild — vorher eine eigene Fläche darüber, die über Bäumen und Häusern schwebte. Erst beim ersten
    * Einschalten geholt. */
-  const katKnopf = $('.lz-kataster');
+  const katKnopf = $('.lz-kataster'), katWahl = $('.lz-kat-wahl');
+  /* Die Wahlen unter Kataster und KML/GPX (langer Druck): immer nur eine offen, und sie gehen mit
+   * ihrem Abschnitt zu (30.11.2026: blieben sonst beim nächsten Aufklappen stehen). */
+  const wahlenZu = () => wurzel.querySelectorAll('.lz-wahl').forEach(w => { w.hidden = true; });
+  wurzel.querySelector('.lz-tafel').addEventListener('toggle', ev => {
+    if (ev.target.matches && ev.target.matches('details') && !ev.target.open) ev.target.querySelectorAll('.lz-wahl').forEach(w => { w.hidden = true; });
+  }, true);
+  /* Farbe: die der Karte; Schwarz nur, wenn hier bewusst gewählt — von der Karte kommt es meist
+   * als „auto“ auf dem Stadtplan und verschwände auf dem dunklen Grund. */
+  let katFarbe = /^#[0-9a-f]{6}$/i.test(info.katasterFarbe || '') && info.katasterFarbe !== '#000000' ? info.katasterFarbe : '#ffd60a';
+  function katFarbeSetzen(f) {
+    katFarbe = f;
+    katKnopf.querySelector('.lz-feld').style.background = f;
+    if (kataster) { material.uniforms.katFarbe.value.set(f); neu = true; }
+    if (info.katasterFarbeSetzen) info.katasterFarbeSetzen(f);
+    katWahlBauen();
+    if (!kataster) { if (!katLaedt) katasterLaden(); }
+    else if (!kataster.gruppe.visible) katZeigen(true);
+  }
+  function katWahlBauen() {
+    katWahl.innerHTML = `<div class="kml-wahl">${(info.katasterFarben || []).map(c =>
+      `<button type="button" class="kml-farbe${c.wert === katFarbe ? ' is-on' : ''}" data-katfarbe="${c.wert}"
+        style="background:${c.wert}" aria-label="${c.name}" title="${c.name}"></button>`).join('')}</div>`;
+    katWahl.querySelectorAll('[data-katfarbe]').forEach(b => b.addEventListener('click', () => katFarbeSetzen(b.dataset.katfarbe)));
+  }
+  if (katKnopf && info.katasterFarben) {
+    katKnopf.querySelector('.lz-feld').style.background = katFarbe;
+    langDruck(katKnopf, () => { const auf = katWahl.hidden; wahlenZu(); katWahl.hidden = !auf; if (auf) katWahlBauen(); });
+  } else if (katKnopf) katKnopf.querySelector('.ifg-wahl-zeichen').remove();
   function katZeigen(an) {
     auflZeigen(kataster, katKnopf, an, 'an');
     material.uniforms.katAn.value = an ? 1 : 0;
@@ -2160,7 +2301,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         bild.close();
       }
       // Umfärben: die Zeichnung als Maske, gefüllt mit der Farbe
-      const f = /^#[0-9a-f]{6}$/i.test(info.katasterFarbe || '') && info.katasterFarbe !== '#000000' ? info.katasterFarbe : '#ffd60a';
+      const f = katFarbe;
       g.globalCompositeOperation = 'source-in';
       g.fillStyle = f;
       g.fillRect(0, 0, px, px);
@@ -2193,9 +2334,49 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     quellenNeu();
   });
 
-  /* KML: Punkte als Kugel in der Farbe der Datei, Linien und Flächenränder auf
-   * dem Boden. Namen nur bis KML_NAMEN_MAX — sonst deckt Text die Wolke zu. */
-  const KML_NAMEN_MAX = 150;
+  /* KML: Punkte mit dem Symbol und der Farbe der Karte (19.11.2026, vorher Kugeln), Linien und
+   * Flächenränder auf dem Boden. Die Symbole sind je Form und Farbe eine THREE.Points mit dem
+   * Symbol als Textur, fest KML_SYM_PX groß — ein Zeichenaufruf statt einer Kugel je Punkt.
+   * Namen (Einstellung kmlNamen): „nah“ erst, wenn ein Bildpunkt höchstens KML_NAH_MPX Meter
+   * deckt, und nie übereinander (bild). Das Glas der übrigen Schilder (backdrop-filter) ist bei
+   * den Namen aus: Dutzende davon, je Bild neu verschoben, brachten das Handy ins Stocken. */
+  const KML_NAMEN_MAX = 2000, KML_SYM_PX = 11, KML_NAH_MPX = 0.25;
+  let kmlNamen = ['aus', 'nah', 'immer'].includes(gemerkt.kmlNamen) ? gemerkt.kmlNamen : 'nah';
+  const kmlSymTex = new Map();
+  function kmlSymTextur(form, farbe) {
+    const k = form + farbe;
+    if (!kmlSymTex.has(k)) {
+      let c;
+      if (info.kmlStil) c = info.kmlStil.bild(form, farbe, 64);
+      else {
+        c = document.createElement('canvas'); c.width = c.height = 64;
+        const g = c.getContext('2d');
+        g.beginPath(); g.arc(32, 32, 20, 0, Math.PI * 2);
+        g.fillStyle = farbe; g.strokeStyle = '#fff'; g.lineWidth = 8; g.stroke(); g.fill();
+      }
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      kmlSymTex.set(k, t);
+    }
+    return kmlSymTex.get(k);
+  }
+  /* Tiefentest der Symbole (30.11.2026): Ein Punkt auf dem Boden steckt mit der unteren Hälfte seines
+   * Symbols im Gelände und wurde halb abgeschnitten. Für die Tiefe rückt das Symbol deshalb um gut seinen
+   * Radius (in Metern an dieser Stelle) zur Kamera — Bodenpunkte bleiben ganz, was wirklich darunter
+   * oder hinter einem Hang liegt, bleibt verdeckt und erscheint blass (bild). */
+  const kmlTiefe = { bildH: { value: 1 }, halb: { value: KML_SYM_PX * 0.6 }, groesse: new THREE.Vector2() };
+  function kmlSymTiefe(shader) {
+    shader.uniforms.kmlBildH = kmlTiefe.bildH;
+    shader.uniforms.kmlHalb = kmlTiefe.halb;
+    shader.vertexShader = 'uniform float kmlBildH;\nuniform float kmlHalb;\n' + shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      {
+        bool persp = isPerspectiveMatrix(projectionMatrix);
+        float mpp = 2.0 * (persp ? -mvPosition.z : 1.0) / (projectionMatrix[1][1] * kmlBildH);
+        float k = kmlHalb * mpp;
+        if (persp) mvPosition.xyz *= max(0.0, 1.0 - k / length(mvPosition.xyz)); else mvPosition.z += k;
+        gl_Position = projectionMatrix * mvPosition;
+      }`);
+  }
   const kmlMats = new Map();
   const kmlMat = (farbe, art) => {
     const k = art + farbe;
@@ -2205,7 +2386,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       : new THREE.LineBasicMaterial({ color: farbe, depthTest: false }));
     return kmlMats.get(k);
   };
-  function kmlBauen() {
+  function kmlBauen(still = false) {
     const liste = info.kml ? info.kml(d.mitte[0] - halb, d.mitte[1] - halb, d.mitte[0] + halb, d.mitte[1] + halb) : [];
     const gruppe = new THREE.Group(), schilder = [], linien = [], linienGruppe = new THREE.Group();
     let punkte = 0;
@@ -2226,9 +2407,10 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       if (Math.abs(r[r.length >> 1]) <= 3) berichtigt.set(datei, liste.find(o => o.datei === datei && o.aufschlag != null).aufschlag);
     }
     for (const o of liste) if (berichtigt.has(o.datei) && o.aufschlag != null) o.hoehe -= o.aufschlag;
-    if (berichtigt.size) {
+    if (berichtigt.size && !still) {
       hinweis(`KML-Höhen um ${zahl([...berichtigt.values()][0], 1)} m gesenkt: im Export als Ellipsoidhöhe auf Bessel (DB_REF) behandelt.`);
     }
+    const symbole = new Map();          // Form + Farbe → Lagen
     for (const o of liste) {
       if (o.art === 'p') {
         const x = o.pts[0][0] - d.mitte[0], y = o.pts[0][1] - d.mitte[1];
@@ -2237,34 +2419,92 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         const b = Number.isFinite(o.hoehe) ? null : bodenHoehe(x, y);
         const p = new THREE.Vector3(x, y, Number.isFinite(o.hoehe) ? o.hoehe - d.zMin : (b ? b.z : zLo) + ANHEBEN);
         if (Number.isFinite(o.hoehe)) kugelWolke.union(new THREE.Sphere(p.clone(), 0.5));
-        const k = new THREE.Mesh(kugelGeo, kmlMat(o.farbe, 'p'));
-        k.position.copy(p);
-        k.renderOrder = 6;
-        k.userData.faktor = 0.7;
-        gruppe.add(k);
-        auflKugeln.push(k);
+        const k = (o.form || 'kreis') + '|' + o.farbe;
+        if (!symbole.has(k)) symbole.set(k, []);
+        symbole.get(k).push(p.x, p.y, p.z);
         punkte++;
-        if (o.name) schilder.push(schild(p, esc(o.name), 'kml', 'rechts'));
+        if (o.name && schilder.length < KML_NAMEN_MAX) schilder.push(schild(p, esc(o.name), 'kml', 'rechts'));
       } else {
         for (const st of aufBoden(o.pts)) linien.push({ st, farbe: o.farbe, band: !!o.band });
       }
     }
-    if (schilder.length > KML_NAMEN_MAX) { for (const s of schilder) s.el.remove(); schilder.length = 0; }
+    const symGruppe = new THREE.Group();
+    for (const [k, lagen] of symbole) {
+      const [form, farbe] = k.split('|');
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(lagen, 3));
+      const mat = new THREE.PointsMaterial({ map: kmlSymTextur(form, farbe), size: KML_SYM_PX * renderer.getPixelRatio(),
+        sizeAttenuation: false, transparent: true, alphaTest: 0.05, depthTest: false, depthWrite: false });
+      mat.onBeforeCompile = kmlSymTiefe;
+      const pk = new THREE.Points(geo, mat);
+      pk.renderOrder = 6;
+      pk.frustumCulled = false;
+      symGruppe.add(pk);
+    }
+    gruppe.add(symGruppe);
     gruppe.add(linienGruppe);
     auflSzene.add(gruppe);
-    kmlAufl = { gruppe, schilder, anzahl: liste.length, punkte, linien, linienGruppe };
+    kmlAufl = { gruppe, schilder, anzahl: liste.length, punkte, linien, linienGruppe, symGruppe };
     /* Breite wie bei den Straßen (12.11.2026 gewünscht): 0 = Linie, sonst Band in Metern. Ohne
      * gemerkten Wert wie bisher: GPX-Tracks als Band (knapp 3 m bei einer Kachel, bei vier knapp 6 m —
      * die 1-px-Linie war am Handy kaum zu sehen), reine KML als Linie. */
-    if (Number.isFinite(gemerkt.kmlBreite)) kmlBreiteRegler.value = String(gemerkt.kmlBreite);
+    if (still) { /* Breite bleibt, wie sie gerade steht */ }
+    else if (Number.isFinite(gemerkt.kmlBreite)) kmlBreiteRegler.value = String(gemerkt.kmlBreite);
     else kmlBreiteRegler.value = linien.some(l => l.band) ? String(Math.round(Math.max(2, info.seite / 350) * 2) / 2) : '0';
     kmlBreiteWert.textContent = kmlBreiteText();
     kmlZeichnen();
     if (!liste.length) return;
     kmlKnopf.hidden = false;
     breitSetzen();
-    kmlZeigen(gemerkt.kml !== false);
+    kmlZeigen(still || gemerkt.kml !== false);
   }
+  /** Nach einer Änderung am Aussehen (Wahl unten): die Auflage aus den neuen Angaben neu bauen. */
+  function kmlNeuBauen() {
+    if (kmlAufl) {
+      auflSzene.remove(kmlAufl.gruppe);
+      for (const s of kmlAufl.schilder) s.el.remove();
+      kmlAufl.gruppe.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.isPoints) o.material.dispose(); });
+    }
+    kmlBauen(true);
+    neu = true;
+  }
+  /* Wahl unter „KML/GPX“ (langer Druck): Namen für alle, Farbe und Symbol je Datei. Geändert wird
+   * die Datei selbst (info.kmlStil.setzen → app.js), die Karte zieht also mit. */
+  const kmlWahl = $('.lz-kml-wahl');
+  function kmlWahlBauen() {
+    const st = info.kmlStil, dateien = st.dateien();
+    const knopf = (attr, wert, an, inhalt, extra = '') => `<button type="button" class="${extra || 'kml-form'}${an ? ' is-on' : ''}" ${attr}="${wert}"${inhalt.titel ? ` title="${inhalt.titel}" aria-label="${inhalt.titel}"` : ''}${inhalt.stil ? ` style="${inhalt.stil}"` : ''}>${inhalt.html || ''}</button>`;
+    kmlWahl.innerHTML = `<p class="pal-label">Namen</p>
+      <div class="seg" role="group" aria-label="Namen">${[['aus', 'Aus'], ['nah', 'Nah'], ['immer', 'Immer']].map(([k, t]) =>
+        `<button type="button" class="seg-btn${kmlNamen === k ? ' is-on' : ''}" data-kmlnamen="${k}">${t}</button>`).join('')}</div>` +
+      dateien.map(f => {
+        const zeige = f.ausDatei ? f.dateiFarben[0] : f.farbe;
+        const quelle = f.dateiFarben.length === 1 ? f.dateiFarben[0]
+          : `conic-gradient(${f.dateiFarben.map((c, k) => `${c} ${k / f.dateiFarben.length * 360}deg ${(k + 1) / f.dateiFarben.length * 360}deg`).join(', ')})`;
+        return `<p class="pal-label lz-wahl-datei">${esc(f.name)}</p>
+          <div class="kml-wahl">${f.dateiFarben.length ? knopf('data-kmlfarbe', f.i + '|quelle', f.ausDatei,
+            { html: `<span style="background:${quelle}"></span>wie Datei` }, 'kml-form kml-auto kml-quelle') : ''}${st.farben.map(c =>
+            knopf('data-kmlfarbe', f.i + '|' + c, !f.ausDatei && c === f.farbe, { titel: 'Farbe ' + c, stil: 'background:' + c }, 'kml-farbe')).join('')}</div>
+          ${f.punkte ? `<div class="kml-wahl">${f.autoMoeglich ? knopf('data-kmlform', f.i + '|auto', f.symbol === 'auto', { html: 'automatisch' }, 'kml-form kml-auto') : ''}${st.formen.map(({ k, name }) =>
+            knopf('data-kmlform', f.i + '|' + k, f.symbol === k, { titel: name, html: st.svg(k, zeige, true) })).join('')}</div>` : ''}`;
+      }).join('');
+    kmlWahl.querySelectorAll('[data-kmlnamen]').forEach(b => b.addEventListener('click', () => {
+      kmlNamen = b.dataset.kmlnamen;
+      if (kmlAufl) for (const s of kmlAufl.schilder) s.el.hidden = true;
+      neu = true;
+      kmlWahlBauen();
+    }));
+    const setzen = (wert, art) => {
+      const [i, w] = wert.split('|');
+      st.setzen(Number(i), { [art]: w });
+      kmlNeuBauen();
+      kmlWahlBauen();
+    };
+    kmlWahl.querySelectorAll('[data-kmlfarbe]').forEach(b => b.addEventListener('click', () => setzen(b.dataset.kmlfarbe, 'farbe')));
+    kmlWahl.querySelectorAll('[data-kmlform]').forEach(b => b.addEventListener('click', () => setzen(b.dataset.kmlform, 'symbol')));
+  }
+  if (info.kmlStil) langDruck(kmlKnopf, () => { const auf = kmlWahl.hidden; wahlenZu(); kmlWahl.hidden = !auf; if (auf) kmlWahlBauen(); });
+  else kmlKnopf.querySelector('.ifg-wahl-zeichen').remove();
   const kmlBreiteZeile = $('.lz-kml-breite'), kmlBreiteRegler = $('.lz-kml-breite-regler'), kmlBreiteWert = $('.lz-kml-breite-wert');
   const kmlBreite = () => Number(kmlBreiteRegler.value);
   const kmlBreiteText = () => kmlBreite() ? `${zahl(kmlBreite(), kmlBreite() % 1 ? 1 : 0)} m` : 'Linie';
@@ -2371,21 +2611,21 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * Ril 883.9010, Höhen bleiben DHHN2016 (= DB_REF2016). Jede Datei kommt einzeln
    * als Download, sobald sie fertig ist. */
   // boden: 0 alle, 1 nur Boden, 2 Boden und Rest getrennt (zwei LAS)
-  const ex = { umfang: 'ausschnitt', boden: info.nurBoden ? 1 : 0, farbe: false, ziel: 'utm', geb: false, laeuft: false };
+  const ex = { umfang: 'ausschnitt', boden: info.nurBoden ? 1 : 0, farbe: false, system: 'utm', streifen: '4', geb: false, bild: false, laeuft: false };
   {
     // Vorwahl des Streifens nach der Lage: Grenze bei 10,5° O, grob aus dem UTM-Rechtswert
     const breite = d.mitte[1] / 111132 * Math.PI / 180;
     const laenge = 9 + (d.mitte[0] - 500000) / (111320 * Math.cos(breite));
     ex.vorschlag = laenge < 10.5 ? '3' : '4';
+    ex.streifen = ex.vorschlag;
   }
   const exSek = $('[data-bereich="export"]');
   const exKacheln = d.kacheln || [];
   const MB = b => b >= 1e9 ? `${zahl(b / 1e9, 1)} GB` : `${Math.max(1, Math.round(b / 1e6)).toLocaleString('de-DE')} MB`;
-  const ZIEL_NAME = { utm: 'UTM32', 3: 'DB_REF GK3', 4: 'DB_REF GK4' };
   // Anteil der Bodenpunkte, aus der Ansicht geschätzt (war die schon „Nur Boden“, gut die Hälfte)
   const bodenAnteil = info.nurBoden ? 0.55
     : d.klassen.reduce((s, [k, a]) => s + (BODEN.has(k) ? a : 0), 0) / Math.max(1, d.klassen.reduce((s, [, a]) => s + a, 0));
-  const exOriginal = () => ex.umfang === 'kacheln' && !ex.boden && !ex.farbe && ex.ziel === 'utm';
+  const exOriginal = () => ex.umfang === 'kacheln' && !ex.boden && !ex.farbe && ex.system === 'utm';
   function exUmfangZeigen() {
     const neuFormat = exKacheln.some(k => k.format >= 6);
     const L = ex.farbe || exKacheln.some(k => [2, 3, 5, 7, 8, 10].includes(k.format)) ? (neuFormat ? 36 : 34) : (neuFormat ? 30 : 28);
@@ -2407,9 +2647,11 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       if (ex.boden === 1) punkte *= bodenAnteil;
       text = `${ex.boden === 2 ? '2 × ' : ''}LAS${ex.umfang === 'kacheln' && exKacheln.length > 1 ? ` aus ${exKacheln.length} Kacheln` : ''} · etwa ${zahl(punkte / 1e6, 1)} Mio. Punkte · etwa ${MB(punkte * L)}`;
     }
-    $('.lz-ex-umfang').textContent = text + (ex.geb ? ' · dazu DXF' : '');
+    $('.lz-ex-umfang').textContent = text + (ex.geb ? ' · dazu DXF' : '') + (ex.bild ? ' · dazu DOP20' : '');
     $('.lz-ex-hinweis').textContent = [
-      ex.ziel !== 'utm' && 'DB_REF nach Ril 883.9010 (7 Parameter, Gauß-Krüger 3°). Höhen bleiben DHHN2016 = DB_REF2016.',
+      ex.system === 'dbref' && 'DB_REF nach Ril 883.9010 (7 Parameter, Gauß-Krüger 3°). Höhen bleiben DHHN2016 = DB_REF2016.',
+      ex.system === 'dhdn' && 'DHDN über das BeTA2007-Gitter der AdV, auf etwa 1–2 dm. Alte Bahnpläne können lokal mehr abweichen. Höhen bleiben DHHN2016.',
+      ex.bild && 'DOP20 auf den Ausschnitt geschnitten, 20 cm, mit Worldfile (.jgw/.pgw) und .prj; außerhalb des Umrisses durchsichtig (PNG).',
       ex.farbe && 'Farbe aus dem DOP20 (20 cm): kein True-Ortho, Wände tragen die Farbe von Dach oder Boden.',
       !exOriginal() && 'LAS ohne Kompression — eine ganze Kachel kann über 1 GB groß werden.'
     ].filter(Boolean).join(' ');
@@ -2418,7 +2660,13 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     exSek.querySelectorAll('[data-ex-umfang]').forEach(b => b.classList.toggle('is-on', b.dataset.exUmfang === ex.umfang));
     exSek.querySelectorAll('[data-ex-boden]').forEach(b => b.classList.toggle('is-on', Number(b.dataset.exBoden) === ex.boden));
     exSek.querySelectorAll('[data-ex-farbe]').forEach(b => b.classList.toggle('is-on', (b.dataset.exFarbe === '1') === ex.farbe));
-    exSek.querySelectorAll('[data-ex-ziel]').forEach(b => b.classList.toggle('is-on', b.dataset.exZiel === ex.ziel));
+    exSek.querySelectorAll('[data-ex-system]').forEach(b => b.classList.toggle('is-on', b.dataset.exSystem === ex.system));
+    exSek.querySelectorAll('[data-ex-streifen]').forEach(b => b.classList.toggle('is-on', b.dataset.exStreifen === ex.streifen));
+    $('.lz-ex-streifen').hidden = ex.system === 'utm';
+    const bk = $('.lz-ex-bild');
+    bk.classList.toggle('is-on', ex.bild);
+    bk.setAttribute('aria-pressed', String(ex.bild));
+    bk.querySelector('small').textContent = ex.bild ? 'an' : 'aus';
     const gk = $('.lz-ex-geb');
     gk.classList.toggle('is-on', ex.geb);
     gk.setAttribute('aria-pressed', String(ex.geb));
@@ -2431,10 +2679,12 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   exSek.querySelectorAll('[data-ex-umfang]').forEach(b => b.addEventListener('click', () => { ex.umfang = b.dataset.exUmfang; exWahlZeigen(); }));
   exSek.querySelectorAll('[data-ex-boden]').forEach(b => b.addEventListener('click', () => { ex.boden = Number(b.dataset.exBoden); exWahlZeigen(); }));
   exSek.querySelectorAll('[data-ex-farbe]').forEach(b => b.addEventListener('click', () => { ex.farbe = b.dataset.exFarbe === '1'; exWahlZeigen(); }));
-  exSek.querySelectorAll('[data-ex-ziel]').forEach(b => b.addEventListener('click', () => { ex.ziel = b.dataset.exZiel; exWahlZeigen(); }));
+  exSek.querySelectorAll('[data-ex-system]').forEach(b => b.addEventListener('click', () => { ex.system = b.dataset.exSystem; exWahlZeigen(); }));
+  exSek.querySelectorAll('[data-ex-streifen]').forEach(b => b.addEventListener('click', () => { ex.streifen = b.dataset.exStreifen; exWahlZeigen(); }));
   $('.lz-ex-geb').addEventListener('click', () => { ex.geb = !ex.geb; exWahlZeigen(); });
+  $('.lz-ex-bild').addEventListener('click', () => { ex.bild = !ex.bild; exWahlZeigen(); });
   // GK-Knöpfe: der zur Lage passende Streifen zuerst genannt ist nicht nötig, aber angedeutet
-  exSek.querySelector(`[data-ex-ziel="${ex.vorschlag}"]`).title = 'Passt zur Lage des Ausschnitts';
+  exSek.querySelector(`[data-ex-streifen="${ex.vorschlag}"]`).title = 'Passt zur Lage des Ausschnitts';
 
   /** Die Stücke des DOP20 für eine Fläche, 20 cm je Bildpunkt, in Stücken zu 2500. */
   function luftbildTeile(e0, n0, e1, n1) {
@@ -2475,12 +2725,12 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     ex.abbrechen = false;
     exLaeuft(true);
     exStand('Vorbereiten …', null);
-    const einzeln = ex.umfang === 'kacheln', ziel = ex.ziel === 'utm' ? 'utm' : Number(ex.ziel);
+    const einzeln = ex.umfang === 'kacheln', ziel = ex.system === 'utm' ? 'utm' : ex.system === 'dbref' ? Number(ex.streifen) : 'd' + ex.streifen;
     const b = info.bereich;
     const name = einzeln ? `laser_${info.kacheln.map(k => k.kachel).join('_')}` : `laser_${Math.round(b.e0)}_${Math.round(b.n0)}_${Math.round(b.e1 - b.e0)}m`;
-    const zusatz = (ziel === 'utm' ? '_utm32' : `_dbref_gk${ziel}`) + (ex.farbe ? '_rgb' : '') + (ex.boden === 1 ? '_boden' : '');
+    const zusatz = (ziel === 'utm' ? '_utm32' : `_${ex.system}_gk${ex.streifen}`) + (ex.farbe ? '_rgb' : '') + (ex.boden === 1 ? '_boden' : '');
     let luftbild = null;
-    if (ex.farbe) luftbild = einzeln ? Object.fromEntries(info.kacheln.map(k => { const f = kachelFlaeche(k.kachel); return [k.kachel, luftbildTeile(f.e0, f.n0, f.e1, f.n1)]; }))
+    if (ex.farbe || ex.bild) luftbild = einzeln ? Object.fromEntries(info.kacheln.map(k => { const f = kachelFlaeche(k.kachel); return [k.kachel, luftbildTeile(f.e0, f.n0, f.e1, f.n1)]; }))
       : luftbildTeile(b.e0, b.n0, b.e1, b.n1);
     let gebaeude = null;
     if (ex.geb) {
@@ -2501,7 +2751,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       if (!laeuft || ex.abbrechen) return exLaeuft(false);
     }
     let dateien = 0;
-    info.exportieren({ kacheln: info.kacheln, bereich: b, einzeln, nurBoden: ex.boden === 1, getrennt: ex.boden === 2, ziel, luftbild, gebaeude, name, zusatz }, m => {
+    info.exportieren({ kacheln: info.kacheln, bereich: b, einzeln, nurBoden: ex.boden === 1, getrennt: ex.boden === 2, ziel, luftbild, farbe: ex.farbe, bildDazu: ex.bild, gebaeude, name, zusatz }, m => {
       if (!laeuft) return;
       const von = m.von > 1 ? ` (Kachel ${m.nr + 1} von ${m.von})` : '';
       if (m.art === 'laden') exStand(`Laden${von} … ${MB(m.geladen)}${m.gesamt ? ` von ${MB(m.gesamt)}` : ''}`, m.gesamt ? (m.nr + m.geladen / m.gesamt) / m.von : null);
@@ -2558,6 +2808,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     faerbung = b.dataset.faerbung;
     // Ohne Licht wäre die Normalenansicht eine graue Fläche
     if (faerbung === 'normalen' && lichtRegler.value < 100) { lichtRegler.value = 100; reglerZeigen(); }
+    if (faerbung === 'weiss' && lichtRegler.value < 50) { lichtRegler.value = 80; reglerZeigen(); }
     // Die Intensität ist selbst ein Grauwert — Schatten darüber macht sie nur dunkler
     if (faerbung === 'intensitaet' && lichtRegler.value > 0) { lichtRegler.value = 0; reglerZeigen(); }
     wurzel.querySelectorAll('[data-faerbung]').forEach(x => x.classList.toggle('is-on', x === b));
@@ -2597,14 +2848,14 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   edlRegler.addEventListener('input', reglerZeigen);
   lichtRegler.addEventListener('input', reglerZeigen);
   if (!d.normalen && info.normalen) {
-    const normKnopf = $('[data-faerbung="normalen"]'), lichtWert = lichtRegler.value;
-    normKnopf.disabled = lichtRegler.disabled = true;
+    const normKnopf = $('[data-faerbung="normalen"]'), weissKnopf = $('[data-faerbung="weiss"]'), lichtWert = lichtRegler.value;
+    normKnopf.disabled = weissKnopf.disabled = lichtRegler.disabled = true;
     lichtRegler.value = 0;
     info.normalen.then(a => {
       if (!laeuft || !a) return;
       geo.attributes.normale.array.set(a);
       geo.attributes.normale.needsUpdate = true;
-      normKnopf.disabled = lichtRegler.disabled = false;
+      normKnopf.disabled = weissKnopf.disabled = lichtRegler.disabled = false;
       lichtRegler.value = lichtWert;
       reglerZeigen();
     }, err => console.warn(err));
@@ -3815,6 +4066,16 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if ((geb && geb.gruppe.visible) || (baeume && baeume.gruppe.visible) || (sockel && sockel.visible)) renderer.render(gebSzene, kamera);
     if (effekte.linien) renderer.render(linienSzene, kamera);
     boxKlippen();
+    /* KML-Punkte hinter oder unter der Geländefläche (30.11.2026 gewünscht): erst blass ohne Tiefentest,
+     * darüber wie gewohnt — so sieht man, dass da etwas liegt, und was frei liegt, bleibt kräftig. */
+    if (gelTiefe && kmlAufl && kmlAufl.gruppe.visible && kmlAufl.punkte) {
+      const mats = kmlAufl.symGruppe.children.map(o => o.material);
+      kmlTiefe.bildH.value = renderer.getDrawingBufferSize(kmlTiefe.groesse).y;
+      kmlTiefe.halb.value = KML_SYM_PX * renderer.getPixelRatio() * 0.6;
+      for (const m of mats) { m.depthTest = false; m.opacity = 0.35; }
+      renderer.render(kmlAufl.symGruppe, kamera);
+      for (const m of mats) { m.depthTest = true; m.opacity = 1; }
+    }
     renderer.render(auflSzene, kamera);
     renderer.render(messSzene, kamera);
     renderer.autoClear = true;
@@ -3852,7 +4113,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     const mitOrt = ortSchild && ortGruppe.visible ? [{ schilder: [ortSchild] }] : [];
     const aufl = [achsen, strassen, kmlAufl, gipfelAufl, zielAufl, linienAufl].filter(a => a && a.gruppe.visible);
     const auflSet = new Set(aufl);
-    for (const m of [...aufl.filter(a => a !== strassen), regenAufl, ...messungen, ...(offen ? [offen] : []), ...mitOrt]) {
+    for (const m of [...aufl.filter(a => a !== strassen && a !== kmlAufl), regenAufl, ...messungen, ...(offen ? [offen] : []), ...mitOrt]) {
       // Schilder der Auflagen schneidet die Limitbox mit, Messungen nicht
       const geschnitten = box.an && auflSet.has(m);
       for (const sch of m.schilder) {
@@ -3865,6 +4126,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         if (sicht) sch.el.style.transform = `translate(${(v.x + 1) / 2 * r.width}px, ${(1 - v.y) / 2 * r.height}px) ${sch.lage}`;
       }
     }
+    if (kmlAufl && auflSet.has(kmlAufl)) kmlNamenSetzen(r, gelTiefe);
     /* Bei schmalen Flächen lagen die Seitenlängen unter der Fläche in der Mitte:
      * Ein kleines Schild, das ein großes (Fläche, Σ, Δh, gesuchte Stelle) berührt,
      * tritt zurück — über alle Messungen und Auflagen hinweg. */
@@ -3900,6 +4162,33 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         const k = sch.el.getBoundingClientRect();
         if (gross.some(g => k.left < g.right && k.right > g.left && k.top < g.bottom && k.bottom > g.top)) sch.el.hidden = true;
       }
+    }
+  }
+
+  /** KML-Namen: je nach kmlNamen aus, nur nah oder immer — nie übereinander (der erste gewinnt).
+   *  Die Größe jedes Schilds wird einmal gemessen; danach kein getBoundingClientRect je Bild. */
+  function kmlNamenSetzen(r, gelTiefe) {
+    const frei = [], ortho = kamera === orthoKamera;
+    const mProPxOrtho = ortho ? (orthoKamera.top - orthoKamera.bottom) / orthoKamera.zoom / r.height : 0;
+    const tanH = ortho ? 0 : 2 * Math.tan(kamera.fov * Math.PI / 360) / r.height;
+    for (const sch of kmlAufl.schilder) {
+      sch.el.hidden = true;
+      if (kmlNamen === 'aus') continue;
+      v.copy(sch.p);
+      v.z *= ueber;
+      if (kmlNamen === 'nah' && (ortho ? mProPxOrtho : kamera.position.distanceTo(v) * tanH) > KML_NAH_MPX) continue;
+      v.project(kamera);
+      if (!(v.z < 1 && Math.abs(v.x) < 1.2 && Math.abs(v.y) < 1.2)) continue;
+      if (box.an && !boxZeigt(sch.p.x, sch.p.y, sch.p.z)) continue;
+      if (gelTiefe && hinterHang(sch.p)) continue;
+      if (!sch.w) { sch.el.hidden = false; sch.w = sch.el.offsetWidth; sch.h = sch.el.offsetHeight; sch.el.hidden = true; }
+      const x = (v.x + 1) / 2 * r.width, y = (1 - v.y) / 2 * r.height;
+      // Lage „rechts“: translate(12px, -50%)
+      const k = { left: x + 10, right: x + 14 + sch.w, top: y - sch.h / 2 - 1, bottom: y + sch.h / 2 + 1 };
+      if (frei.some(g => k.left < g.right && k.right > g.left && k.top < g.bottom && k.bottom > g.top)) continue;
+      frei.push(k);
+      sch.el.hidden = false;
+      sch.el.style.transform = `translate(${x}px, ${y}px) ${sch.lage}`;
     }
   }
 
@@ -3972,18 +4261,19 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       effekte: { ...effekte },
       // Klassen, die es hier nicht gibt, bleiben, wie sie zuletzt waren
       klassenAus: [...(gemerkt.klassenAus || []).filter(k => !hier.has(k)), ...klassenAus],
-      geb: geb ? geb.gruppe.visible : gebLaeuft || false, dach: dachBild ? 'luftbild' : 'grau',
+      geb: geb ? geb.gruppe.visible : gebLaeuft || false, dach: gebArt, sockel: !!(sockel && sockel.visible),
       achsen: achsen ? achsen.gruppe.visible : gemerkt.achsen,
       strassen: strassen ? strassen.gruppe.visible : strLaedt || false, strBreite: strBreite(),
       kataster: kataster ? kataster.gruppe.visible : katLaedt || false,
       baeume: !!(baeume && baeume.gruppe.visible),
       kmlBreite: kmlAufl && kmlAufl.linien.length ? kmlBreite() : gemerkt.kmlBreite,
-      kml: kmlAufl && kmlAufl.anzahl ? kmlAufl.gruppe.visible : gemerkt.kml,
+      kml: kmlAufl && kmlAufl.anzahl ? kmlAufl.gruppe.visible : gemerkt.kml, kmlNamen,
       gipfel: gipfelAufl ? gipfelAufl.gruppe.visible : gemerkt.gipfel,
       kamera: kamera === orthoKamera ? 'ortho' : 'perspektive',
       darstellung: gelaende ? darstellung : gemerkt.darstellung,
       grund: wurzel.dataset.grund,
-      offen: [...tafel.querySelectorAll('details')].map(x => x.open),
+      // Nach Schlüssel (data-abschnitt), nicht nach Stelle — seit dem Umbau am 19.11.2026
+      offen: Object.fromEntries([...tafel.querySelectorAll('details[data-abschnitt]')].map(x => [x.dataset.abschnitt, x.open])),
       stil: typeof stilAktiv === 'string' ? stilAktiv : undefined
     };
   }
@@ -4002,13 +4292,16 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     for (const k of g.klassenAus || []) { const b = $(`[data-klasse="${k}"]`); if (b && b.classList.contains('is-on')) b.click(); }
     if (g.geb && info.gebaeude) gebKnopf.click();
     if (g.darstellung === 'gelaende') darstellungSetzen('gelaende');
-    if (g.dach === 'luftbild' && info.gebaeude && info.luftbild) dachSetzen('luftbild');
+    if (g.dach && g.dach !== 'grau' && g.dach !== 'glas' && info.gebaeude && (g.dach !== 'luftbild' || info.luftbild)) dachSetzen(g.dach);
+    if (g.sockel && !sockelKnopf.hidden) sockelSetzen(true);
     if (g.strassen && strKnopf && info.strassen) strKnopf.click();
     if (g.kataster && katKnopf && info.kataster) katKnopf.click();
     if (g.baeume && baumKnopf && !baumKnopf.hidden) baeumeZeigen(true);
     if (g.kamera === 'ortho') klick('[data-kamera="ortho"]');
     if (g.grund && g.grund !== wurzel.dataset.grund) klick(`.lz-tafel [data-grund="${g.grund}"]`);
-    if (Array.isArray(g.offen)) tafel.querySelectorAll('details').forEach((x, i) => { if (typeof g.offen[i] === 'boolean') x.open = g.offen[i]; });
+    if (g.offen && !Array.isArray(g.offen)) tafel.querySelectorAll('details[data-abschnitt]').forEach(x => {
+      if (typeof g.offen[x.dataset.abschnitt] === 'boolean') x.open = g.offen[x.dataset.abschnitt];
+    });
   }
   einstAnwenden(gemerkt);
 
@@ -4019,31 +4312,29 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   const STILE = {
     realismus: { darstellung: 'gelaende', groesse: 0.4, faerbung: 'luftbild', licht: 0, edl: 0,
       effekte: { verdeckung: false, kugeln: true, linien: false }, klassenAus: [6, 18],
-      geb: true, dach: 'luftbild', achsen: true, strassen: true, kataster: false, kamera: 'perspektive', grund: 'verlauf' },
+      geb: true, dach: 'luftbild', sockel: false, achsen: true, strassen: true, kataster: false, kamera: 'perspektive', grund: 'verlauf' },
     hoehe: { darstellung: 'gelaende', groesse: 0.4, faerbung: 'hoehe', licht: 55, edl: 20,
       effekte: { verdeckung: true, kugeln: true, linien: true }, klassenAus: [6, 18],
-      geb: true, dach: 'grau', achsen: true, strassen: false, kataster: false, kamera: 'perspektive', grund: 'verlauf' },
+      geb: true, dach: 'glas', sockel: false, achsen: true, strassen: false, kataster: false, kamera: 'perspektive', grund: 'verlauf' },
     // Geländeanalyse (18.11.2026 statt „Neigung“ mit Bewuchs): nur Boden, als Fläche, wo es ein Bodenraster gibt
     gelaende: { darstellung: 'gelaende', faerbung: 'neigung', licht: 100, edl: 10,
       effekte: { verdeckung: false, kugeln: false, linien: true }, nurBoden: true,
-      geb: false, achsen: true, strassen: false, kataster: false, kamera: 'perspektive', grund: 'verlauf' },
+      geb: false, sockel: false, achsen: true, strassen: false, kataster: false, kamera: 'perspektive', grund: 'verlauf' },
     // Modell (18.11.2026, nach dem Video zu STEP Topo): weißes Massenmodell, Bäume aus den Laserpunkten, Sockel
-    modell: { darstellung: 'gelaende', faerbung: 'normalen', licht: 80, edl: 35,
+    modell: { darstellung: 'gelaende', faerbung: 'weiss', licht: 80, edl: 35,
       effekte: { verdeckung: false, kugeln: false, linien: false }, nurBoden: true,
-      geb: true, dach: 'grau', baeume: true, achsen: false, strassen: false, kataster: false, kamera: 'perspektive', grund: 'verlauf' }
+      geb: true, dach: 'weiss', sockel: true, baeume: true, achsen: false, strassen: false, kataster: false, kamera: 'perspektive', grund: 'verlauf' }
   };
   const stilKnoepfe = wurzel.querySelectorAll('[data-stil]');
   let stilAktiv = null, stilWendet = false;
   const stilMarkieren = art => {
     stilAktiv = art;
-    if (art) modellSetzen(art === 'modell');
     stilKnoepfe.forEach(b => b.classList.toggle('is-on', b.dataset.stil === art));
   };
   function stilAnwenden(art) {
     const g = STILE[art];
     if (!g) return;
     stilWendet = true;
-    modellSetzen(art === 'modell');
     try {
       const klick = sel => { const b = typeof sel === 'string' ? $(sel) : sel; if (b && !b.hidden && !b.disabled) b.click(); };
       if (g.darstellung && gelaende && g.darstellung !== darstellung) darstellungSetzen(g.darstellung);
@@ -4061,8 +4352,9 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       if (info.gebaeude) {
         const gebAn = geb ? geb.gruppe.visible : gebLaeuft;
         if (g.geb !== gebAn) klick(gebKnopf);
-        if (g.geb && g.dach && (g.dach === 'luftbild') !== dachBild && (g.dach !== 'luftbild' || info.luftbild)) dachSetzen(g.dach);
+        if (g.geb && g.dach && g.dach !== gebArt && (g.dach !== 'luftbild' || info.luftbild)) dachSetzen(g.dach);
       }
+      if (!sockelKnopf.hidden && !!g.sockel !== !!(sockel && sockel.visible)) sockelSetzen(!!g.sockel);
       if (baumKnopf && !baumKnopf.hidden && !!g.baeume !== !!(baeume && baeume.gruppe.visible)) baeumeZeigen(!!g.baeume);
       if (info.achsen) {
         if (achsen) { if (g.achsen !== achsen.gruppe.visible) klick(achsKnopf); }
@@ -4087,8 +4379,6 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (stilWendet || !stilAktiv || ev.target.closest('.lz-stil, summary')) return;
     if (!ev.target.closest('button, input')) return;
     stilMarkieren(null);
-    // Das weiße Modell bleibt beim Schalten der Auflagen und Regler, nur eine andere Färbung oder Darstellung beendet es
-    if (ev.target.closest('[data-faerbung], [data-darstellung]')) modellSetzen(false);
   };
   tafel.addEventListener('click', stilVerlassen);
   tafel.addEventListener('input', stilVerlassen);
@@ -4119,7 +4409,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (geb) geb.gruppe.children.forEach(c => c.geometry.dispose());
     auflSzene.traverse(o => { if (o.geometry && o.geometry !== kugelGeo) o.geometry.dispose(); });
     strMats.forEach(m => m.dispose());
-    achsMat.dispose(); zielMat.dispose(); zielLinieMat.dispose(); kmlMats.forEach(m => m.dispose());
+    achsMat.dispose(); zielMat.dispose(); zielLinieMat.dispose(); kmlMats.forEach(m => m.dispose()); kmlSymTex.forEach(t => t.dispose());
+    if (kmlAufl) kmlAufl.symGruppe.traverse(o => { if (o.isPoints) { o.geometry.dispose(); o.material.dispose(); } });
     gebFlaecheMat.dispose(); gebKanteMat.dispose(); if (dachTextur) dachTextur.dispose(); linienMat.dispose(); linienHauptMat.dispose();
     linienSzene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
     if (regen) regen.entsorgen();

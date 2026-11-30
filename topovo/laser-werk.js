@@ -1691,15 +1691,68 @@ function dbrefPunkt(e, n, h, streifen) {
   return tmHin(pb, lb, ELL_BESSEL, 3 * streifen, 1, streifen * 1e6 + 500000);
 }
 
+/* ---------- DHDN über BeTA2007 ----------
+ * 28.11.2026 gewünscht, für alte Gauß-Krüger-Pläne der Bahn. Gitter wie in app.js
+ * (dhdnBetaZurueck, dort Richtung DHDN → ETRS89): Versatz in Bogensekunden an der
+ * DHDN-Lage, also hier rückwärts gesucht — ein paar Schritte, bis die Lage steht.
+ * BY-KanU wurde verworfen: es passt aufs Kataster, nicht auf die Festpunkte der Bahn.
+ * Außerhalb des Gitters (und ohne Datei) die sieben Parameter EPSG:1777 umgekehrt, 1–3 m. */
+const BETA = { lon0: 5.5, lat0: 55.3, dLon: 1 / 6, dLat: 0.1, w: 62, h: 84 };
+let betaGitter = null;
+async function betaLaden() {
+  if (betaGitter) return betaGitter;
+  try {
+    const r = await fetch('beta2007.bin');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const b = await r.arrayBuffer();
+    if (b.byteLength !== BETA.w * BETA.h * 8) throw new Error('Datei unvollständig');
+    betaGitter = new Float32Array(b);
+  } catch (e) { console.warn('BeTA2007:', e); }
+  return betaGitter;
+}
+function betaVersatz(g, lat, lon) {
+  const { lon0, lat0, dLon, dLat, w, h } = BETA;
+  const fx = (lon - lon0) / dLon, fy = (lat0 - lat) / dLat;
+  if (!(fx >= 0 && fy >= 0 && fx <= w - 1 && fy <= h - 1)) return null;
+  const i = Math.min(w - 2, Math.floor(fx)), j = Math.min(h - 2, Math.floor(fy)), u = fx - i, v = fy - j;
+  const wert = (eb, ii, jj) => g[eb * w * h + jj * w + ii];
+  const bil = eb => (1 - v) * ((1 - u) * wert(eb, i, j) + u * wert(eb, i + 1, j)) + v * ((1 - u) * wert(eb, i, j + 1) + u * wert(eb, i + 1, j + 1));
+  return [bil(0) / 3600, bil(1) / 3600];
+}
+// EPSG:1777 umgekehrt, Coordinate Frame wie DBREF_HIN
+const DHDN_HIN = { tx: -598.1, ty: -73.7, tz: -418.2, rx: 0.202, ry: 0.045, rz: -2.455, s: -6.7 };
+/** UTM32 (ETRS89) → DHDN Gauß-Krüger im Streifen: [Rechts, Hoch]. */
+function dhdnPunkt(e, n, h, streifen) {
+  const [lat, lon] = tmZurueck(e, n, ELL_GRS80, 9, 0.9996, 500000);
+  let pb = lat, lb = lon, ok = !!betaGitter;
+  for (let i = 0; ok && i < 4; i++) {
+    const v = betaVersatz(betaGitter, pb, lb);
+    if (!v) ok = false; else { pb = lat - v[0]; lb = lon - v[1]; }
+  }
+  if (!ok) {
+    const [x, y, z] = ellXyz(lat, lon, h + GEOID, ELL_GRS80);
+    const par = DHDN_HIN, sek = Math.PI / 180 / 3600, rx = par.rx * sek, ry = par.ry * sek, rz = par.rz * sek;
+    const m = 1 + par.s * 1e-6;
+    [pb, lb] = ellAusXyz([par.tx + m * (x + rz * y - ry * z), par.ty + m * (-rz * x + y + rx * z), par.tz + m * (ry * x - rx * y + z)], ELL_BESSEL);
+  }
+  return tmHin(pb, lb, ELL_BESSEL, 3 * streifen, 1, streifen * 1e6 + 500000);
+}
+
+/** Ziel des Exports: 'utm', 3 / 4 (DB_REF GK) oder 'd3' / 'd4' (DHDN GK über BeTA2007). */
+function zielPunkt(e, n, h, ziel) {
+  return typeof ziel === 'number' ? dbrefPunkt(e, n, h, ziel) : dhdnPunkt(e, n, h, ziel === 'd3' ? 3 : 4);
+}
+
 /* Streng gerechnet rund 1 µs je Punkt — bei 30 Mio. Punkten eine halbe Minute.
  * Über eine Fläche bis etwa 1 km reicht ein Polynom dritten Grades in der Lage,
  * linear in der Höhe, an 6 × 6 × 3 Stützpunkten ausgeglichen. An 500
  * Zufallspunkten nachgeprüft; liegt es irgendwo über 0,05 mm daneben, bleibt
  * es bei der strengen Rechnung. Gibt (e, n, h, aus) → aus = [Rechts, Hoch]. */
-function dbrefFlaeche(e0, n0, e1, n1, z0, z1, streifen) {
+function dbrefFlaeche(e0, n0, e1, n1, z0, z1, ziel) {
+  const dbrefPunkt = (e, n, h) => zielPunkt(e, n, h, ziel);
   const me = (e0 + e1) / 2, mn = (n0 + n1) / 2, se = Math.max(1, (e1 - e0) / 2), sn = Math.max(1, (n1 - n0) / 2);
   const mz = (z0 + z1) / 2, sz = Math.max(50, (z1 - z0) / 2);
-  const [R0, H0] = dbrefPunkt(me, mn, mz, streifen);
+  const [R0, H0] = dbrefPunkt(me, mn, mz);
   const terme = (u, v, w, t) => {
     t[0] = 1; t[1] = u; t[2] = v; t[3] = u * u; t[4] = u * v; t[5] = v * v;
     t[6] = u * u * u; t[7] = u * u * v; t[8] = u * v * v; t[9] = v * v * v; t[10] = w; t[11] = w * u; t[12] = w * v;
@@ -1707,7 +1760,7 @@ function dbrefFlaeche(e0, n0, e1, n1, z0, z1, streifen) {
   const T = 13, A = new Float64Array(T * T), bR = new Float64Array(T), bH = new Float64Array(T), t = new Float64Array(T);
   for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) for (let k = 0; k < 3; k++) {
     const u = -1 + i * 0.4, v = -1 + j * 0.4, w = k - 1;
-    const [R, H] = dbrefPunkt(me + u * se, mn + v * sn, mz + w * sz, streifen);
+    const [R, H] = dbrefPunkt(me + u * se, mn + v * sn, mz + w * sz);
     terme(u, v, w, t);
     for (let a = 0; a < T; a++) {
       bR[a] += t[a] * (R - R0); bH[a] += t[a] * (H - H0);
@@ -1722,11 +1775,11 @@ function dbrefFlaeche(e0, n0, e1, n1, z0, z1, streifen) {
     aus[0] = R0 + r; aus[1] = H0 + hh;
     return aus;
   };
-  const streng = (e, n, h, aus) => { const [r, hh] = dbrefPunkt(e, n, h, streifen); aus[0] = r; aus[1] = hh; return aus; };
+  const streng = (e, n, h, aus) => { const [r, hh] = dbrefPunkt(e, n, h); aus[0] = r; aus[1] = hh; return aus; };
   const aus = [0, 0];
   for (let i = 0; i < 500; i++) {
     const e = e0 + Math.random() * (e1 - e0), n = n0 + Math.random() * (n1 - n0), h = mz + (Math.random() * 2 - 1) * sz;
-    const [r, hh] = dbrefPunkt(e, n, h, streifen);
+    const [r, hh] = dbrefPunkt(e, n, h);
     genaehert(e, n, h, aus);
     if (Math.hypot(aus[0] - r, aus[1] - hh) > 5e-5) return streng;
   }
@@ -1765,10 +1818,14 @@ const LAS_GPS = new Set([1, 3, 4, 5]);
 // Kein Bezugssystem steht in den Kacheln der BVV: es wird hier gesetzt (EPSG, Höhe DHHN2016)
 const WKT_HOEHE = 'VERT_CS["DHHN2016 height",VERT_DATUM["Deutsches Haupthoehennetz 2016",2005,AUTHORITY["EPSG","1170"]],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Gravity-related height",UP],AUTHORITY["EPSG","7837"]]';
 const WKT_DBREF = 'GEOGCS["DB_REF",DATUM["Deutsche_Bahn_Reference_System",SPHEROID["Bessel 1841",6377397.155,299.1528128],TOWGS84[584.9636,107.7175,413.8067,-1.1155,-0.2824,3.1384,7.9922]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","5681"]]';
+const WKT_DHDN = 'GEOGCS["DHDN",DATUM["Deutsches_Hauptdreiecksnetz",SPHEROID["Bessel 1841",6377397.155,299.1528128,AUTHORITY["EPSG","7004"]],TOWGS84[598.1,73.7,418.2,0.202,0.045,-2.455,6.7],AUTHORITY["EPSG","6314"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4314"]]';
 const LAS_CRS = {
   utm: { epsg: 25832, wkt: 'PROJCS["ETRS89 / UTM zone 32N",GEOGCS["ETRS89",DATUM["European_Terrestrial_Reference_System_1989",SPHEROID["GRS 1980",6378137,298.257222101,AUTHORITY["EPSG","7019"]],TOWGS84[0,0,0,0,0,0,0],AUTHORITY["EPSG","6258"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4258"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","25832"]]' },
   3: { epsg: 5683, wkt: `PROJCS["DB_REF / 3-degree Gauss-Kruger zone 3 (E-N)",${WKT_DBREF},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],PARAMETER["scale_factor",1],PARAMETER["false_easting",3500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5683"]]` },
-  4: { epsg: 5684, wkt: `PROJCS["DB_REF / 3-degree Gauss-Kruger zone 4 (E-N)",${WKT_DBREF},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",12],PARAMETER["scale_factor",1],PARAMETER["false_easting",4500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5684"]]` }
+  4: { epsg: 5684, wkt: `PROJCS["DB_REF / 3-degree Gauss-Kruger zone 4 (E-N)",${WKT_DBREF},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",12],PARAMETER["scale_factor",1],PARAMETER["false_easting",4500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5684"]]` },
+  // DHDN in der Reihenfolge Rechts, Hoch wie DB_REF (EPSG:5677/5678 statt 31467/31468)
+  d3: { epsg: 5677, wkt: `PROJCS["DHDN / 3-degree Gauss-Kruger zone 3 (E-N)",${WKT_DHDN},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],PARAMETER["scale_factor",1],PARAMETER["false_easting",3500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5677"]]` },
+  d4: { epsg: 5678, wkt: `PROJCS["DHDN / 3-degree Gauss-Kruger zone 4 (E-N)",${WKT_DHDN},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",12],PARAMETER["scale_factor",1],PARAMETER["false_easting",4500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5678"]]` }
 };
 
 /** Kopf und VLR einer LAS-Datei (1.2 mit GeoKeys, 1.4 mit WKT). */
@@ -1841,6 +1898,100 @@ async function luftbildHolen(f) {
     }
   }));
   return { e0: f.e0, n1: f.n1, res: f.res, breite: f.breite, hoehe: f.hoehe, rgb };
+}
+
+/* ---------- DOP20 als Bild (28.11.2026 gewünscht, für Civil) ----------
+ * Das Luftbild des Ausschnitts als eigene Datei mit Worldfile und .prj, im System der
+ * Punkte, genordet im Zielsystem, 20 cm. In UTM ist es Bildpunkt für Bildpunkt das
+ * DOP20; in GK wird es bilinear neu gerechnet (die Achsen drehen sich um bis ~2°).
+ * Was außerhalb des Umrisses (Polygon, Kreis) oder des DOP-Stücks liegt, wird
+ * durchsichtig — dann PNG, sonst JPEG. */
+const BILD_RES = 0.2;
+
+/** Umkehrung einer Abbildung hin(e, n) → [R, H] über ein Rechteck als Polynom dritten
+ *  Grades (R, H) → (e, n); bleibt ein Prüfpunkt über 1 mm daneben, null. */
+function umkehrFlaeche(hin, e0, n0, e1, n1) {
+  const proben = [];
+  for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) {
+    const e = e0 + (e1 - e0) * i / 6, n = n0 + (n1 - n0) * j / 6;
+    proben.push([...hin(e, n), e, n]);
+  }
+  const mR = proben.reduce((s, p) => s + p[0], 0) / proben.length, mH = proben.reduce((s, p) => s + p[1], 0) / proben.length;
+  const sk = Math.max(1, (e1 - e0) / 2, (n1 - n0) / 2), T = 10, t = new Float64Array(T);
+  const terme = (R, H) => {
+    const u = (R - mR) / sk, v = (H - mH) / sk;
+    t[0] = 1; t[1] = u; t[2] = v; t[3] = u * u; t[4] = u * v; t[5] = v * v; t[6] = u * u * u; t[7] = u * u * v; t[8] = u * v * v; t[9] = v * v * v;
+  };
+  const A = new Float64Array(T * T), bE = new Float64Array(T), bN = new Float64Array(T);
+  for (const [R, H, e, n] of proben) {
+    terme(R, H);
+    for (let a = 0; a < T; a++) { bE[a] += t[a] * (e - e0); bN[a] += t[a] * (n - n0); for (let b = 0; b < T; b++) A[a * T + b] += t[a] * t[b]; }
+  }
+  const cE = loesen(A.slice(), bE, T), cN = loesen(A, bN, T);
+  const zurueck = (R, H, aus) => {
+    terme(R, H);
+    let e = 0, n = 0;
+    for (let a = 0; a < T; a++) { e += cE[a] * t[a]; n += cN[a] * t[a]; }
+    aus[0] = e0 + e; aus[1] = n0 + n;
+    return aus;
+  };
+  const aus = [0, 0];
+  for (let i = 0; i < 200; i++) {
+    const e = e0 + Math.random() * (e1 - e0), n = n0 + Math.random() * (n1 - n0);
+    const [R, H] = hin(e, n);
+    zurueck(R, H, aus);
+    if (Math.hypot(aus[0] - e, aus[1] - n) > 1e-3) return null;
+  }
+  return zurueck;
+}
+
+/** Das DOP-Stück bild (luftbildHolen, UTM) als Dateien [{ name, blob }]: Bild, Worldfile, .prj. */
+async function luftbildDateien(bild, ziel, maske, zMitte, basis) {
+  const res = BILD_RES, be1 = bild.e0 + bild.breite * bild.res, bn0 = bild.n1 - bild.hoehe * bild.res;
+  let x0, y1, w, h, quelle;
+  if (ziel === 'utm') {
+    x0 = bild.e0; y1 = bild.n1; w = bild.breite; h = bild.hoehe;
+    quelle = (X, Y, aus) => { aus[0] = X; aus[1] = Y; return aus; };
+  } else {
+    const hin = (e, n) => zielPunkt(e, n, zMitte, ziel);
+    const ecken = [hin(bild.e0, bn0), hin(be1, bn0), hin(bild.e0, bild.n1), hin(be1, bild.n1)];
+    const rMin = Math.min(...ecken.map(p => p[0])), rMax = Math.max(...ecken.map(p => p[0]));
+    const hMin = Math.min(...ecken.map(p => p[1])), hMax = Math.max(...ecken.map(p => p[1]));
+    x0 = Math.floor(rMin / res) * res; y1 = Math.ceil(hMax / res) * res;
+    w = Math.ceil((rMax - x0) / res); h = Math.ceil((y1 - hMin) / res);
+    quelle = umkehrFlaeche(hin, bild.e0 - 20, bn0 - 20, be1 + 20, bild.n1 + 20);
+    if (!quelle) throw new Error('Luftbild: Umrechnung ins Zielsystem nicht genau genug.');
+  }
+  const px = new Uint8ClampedArray(w * h * 4), { rgb, breite: bw, hoehe: bh } = bild, aus = [0, 0];
+  let leer = false;
+  for (let r = 0; r < h; r++) {
+    const Y = y1 - (r + 0.5) * res;
+    for (let c = 0; c < w; c++) {
+      const [e, n] = quelle(x0 + (c + 0.5) * res, Y, aus);
+      const o = (r * w + c) * 4;
+      const fx = (e - bild.e0) / bild.res - 0.5, fy = (bild.n1 - n) / bild.res - 0.5;
+      if (fx < -0.5 || fy < -0.5 || fx > bw - 0.5 || fy > bh - 0.5 || (maske && !inMaske(maske, e, n))) { leer = true; continue; }
+      const i = Math.max(0, Math.min(bw - 2, Math.floor(fx))), j = Math.max(0, Math.min(bh - 2, Math.floor(fy)));
+      const u = Math.max(0, Math.min(1, fx - i)), v = Math.max(0, Math.min(1, fy - j));
+      const q00 = (j * bw + i) * 3, q01 = q00 + 3, q10 = q00 + bw * 3, q11 = q10 + 3;
+      for (let k = 0; k < 3; k++) {
+        px[o + k] = (1 - v) * ((1 - u) * rgb[q00 + k] + u * rgb[q01 + k]) + v * ((1 - u) * rgb[q10 + k] + u * rgb[q11 + k]) + 0.5;
+      }
+      px[o + 3] = 255;
+    }
+    if ((r & 255) === 255) { await new Promise(f => setTimeout(f)); if (abbruch.signal.aborted) throw new DOMException('Abgebrochen', 'AbortError'); }
+  }
+  const c = new OffscreenCanvas(w, h);
+  c.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0);
+  const png = leer, endung = png ? 'png' : 'jpg';
+  const blob = await c.convertToBlob(png ? { type: 'image/png' } : { type: 'image/jpeg', quality: 0.9 });
+  // Worldfile: Pixelgröße x, Drehung, Drehung, −Pixelgröße y, Mitte des Bildpunkts oben links
+  const welt = [res, 0, 0, -res, x0 + res / 2, y1 - res / 2].map(v => v.toFixed(4)).join('\r\n') + '\r\n';
+  return [
+    { name: `${basis}.${endung}`, blob },
+    { name: `${basis}.${png ? 'pgw' : 'jgw'}`, blob: new Blob([welt], { type: 'text/plain' }) },
+    { name: `${basis}.prj`, blob: new Blob([LAS_CRS[ziel].wkt], { type: 'text/plain' }) }
+  ];
 }
 
 /** Die Punkte der Kacheln da im Bereich b als LAS-Datei: [{ blob, punkte }].
@@ -1966,7 +2117,7 @@ function dxfBauen({ ecken, wand }, ziel) {
     for (let j = 0; j < 4; j++) {
       const k = (3 * i + Math.min(j, 2)) * 3;           // die vierte Ecke gleich der dritten
       const e = ecken[k], n = ecken[k + 1], h = ecken[k + 2];
-      if (ziel === 'utm') { xy[0] = e; xy[1] = n; } else [xy[0], xy[1]] = dbrefPunkt(e, n, h, ziel);
+      if (ziel === 'utm') { xy[0] = e; xy[1] = n; } else [xy[0], xy[1]] = zielPunkt(e, n, h, ziel);
       zeilen.push(String(10 + j), zahl(xy[0]), String(20 + j), zahl(xy[1]), String(30 + j), zahl(h));
     }
     if (zeilen.length > 100000) { teile.push(zeilen.join('\r\n') + '\r\n'); zeilen.length = 0; }
@@ -1976,35 +2127,49 @@ function dxfBauen({ ecken, wand }, ziel) {
   return new Blob(teile, { type: 'application/dxf' });
 }
 
-async function exportieren({ kacheln, bereich, umriss, einzeln, nurBoden, getrennt, ziel, luftbild, gebaeude, name, zusatz, vorratMax }) {
+async function exportieren({ kacheln, bereich, umriss, einzeln, nurBoden, getrennt, ziel, luftbild, farbe = !!luftbild, bildDazu = false, gebaeude, name, zusatz, vorratMax }) {
   if (!lazPerf) lazPerf = await Copc.Las.PointData.createLazPerf({ locateFile: f => 'vendor/copc/' + f });
   const LP = lazPerf;
+  if (ziel === 'd3' || ziel === 'd4') await betaLaden();
   const { da, fehlen } = await kachelnHolen(LP, kacheln, vorratMax);
   const datei = (n, blob, punkte) => senden({ art: 'datei', name: n, blob, punkte });
-  if (einzeln && ziel === 'utm' && !luftbild && !nurBoden && !getrennt) {
+  // Ganze Kacheln: der Bereich um alle herum — jede liefert ohnehin nur ihre eigenen Punkte
+  const flaechen = da.map(k => { const [e, n] = k.kachel.split('_').map(Number); return [e * 1000, n * 1000]; });
+  const b = einzeln ? { e0: Math.min(...flaechen.map(f => f[0])), n0: Math.min(...flaechen.map(f => f[1])),
+    e1: Math.max(...flaechen.map(f => f[0])) + 1000, n1: Math.max(...flaechen.map(f => f[1])) + 1000 } : bereich;
+  // Ausschnitt einer Freihand-Auswahl: nur, was im Umriss liegt
+  const maske = !einzeln && umriss && umriss.length > 2 ? umrissMaske(umriss, b) : null;
+  // Luftbild als Datei: je Kachel bzw. einmal für den Ausschnitt, gleich nach dem Holen
+  const zMitte = da.reduce((s, k) => s + (k.kopf.min[2] + k.kopf.max[2]) / 2, 0) / Math.max(1, da.length);
+  const zielZusatz = zusatz.replace(/_rgb|_boden/g, '');
+  const bildSchreiben = async (bild, t) => {
+    const basis = einzeln ? `dop20_${da[t].kachel}${zielZusatz}` : `${name}_dop20${zielZusatz}`;
+    for (const d of await luftbildDateien(bild, ziel, maske, zMitte, basis)) datei(d.name, d.blob, 0);
+  };
+  const holen = async t => {
+    senden({ art: 'luftbild', nr: t, von: da.length });
+    return luftbildHolen(einzeln ? luftbild[da[t].kachel] : luftbild);
+  };
+  if (einzeln && ziel === 'utm' && !farbe && !nurBoden && !getrennt) {
     // Unverändert: das LAZ der BVV je Kachel, so wie es im Vorrat liegt
     for (const k of da) datei(`${k.kachel}.laz`, new Blob([LP.HEAPU8.subarray(k.zeiger, k.zeiger + k.groesse)], { type: 'application/octet-stream' }), k.kopf.anzahl);
   } else {
-    // Ganze Kacheln: der Bereich um alle herum — jede liefert ohnehin nur ihre eigenen Punkte
-    const flaechen = da.map(k => { const [e, n] = k.kachel.split('_').map(Number); return [e * 1000, n * 1000]; });
-    const b = einzeln ? { e0: Math.min(...flaechen.map(f => f[0])), n0: Math.min(...flaechen.map(f => f[1])),
-      e1: Math.max(...flaechen.map(f => f[0])) + 1000, n1: Math.max(...flaechen.map(f => f[1])) + 1000 } : bereich;
     let bild = null;
-    const farbeFuer = !luftbild ? null : async t => {
+    const farbeFuer = !farbe ? null : async t => {
       if (!einzeln && bild) return bild;
-      senden({ art: 'luftbild', nr: t, von: da.length });
       bild = null;            // das vorige Bild freigeben, bevor das nächste kommt
-      bild = await luftbildHolen(einzeln ? luftbild[da[t].kachel] : luftbild);
+      bild = await holen(t);
+      if (bildDazu) await bildSchreiben(bild, t);
       return bild;
     };
-    // Ausschnitt einer Freihand-Auswahl: nur, was im Umriss liegt
-    const maske = !einzeln && umriss && umriss.length > 2 ? umrissMaske(umriss, b) : null;
     const ergebnis = await lasBauen(LP, da, b, { nurBoden, getrennt, ziel, farbeFuer, maske });
     if (!ergebnis.some(e => e.blob)) throw new Error(einzeln ? 'In den Kacheln liegen keine passenden Punkte.' : 'Im Ausschnitt liegen keine Laserpunkte.');
     const endung = getrennt ? ['_boden', '_rest'] : [''];
     ergebnis.forEach(({ blob, punkte }, i) => { if (blob) datei(`${name}${zusatz}${endung[i]}.las`, blob, punkte); });
   }
-  if (gebaeude && gebaeude.wand.length) datei(`${name}_lod2${zusatz.replace('_rgb', '')}.dxf`, dxfBauen(gebaeude, ziel), 0);
+  // Ohne Farbe kam das Luftbild beim Schreiben nicht vorbei: eigens holen, eins nach dem anderen
+  if (bildDazu && !farbe && luftbild) for (let t = 0; t < (einzeln ? da.length : 1); t++) await bildSchreiben(await holen(t), t);
+  if (gebaeude && gebaeude.wand.length) datei(`${name}_lod2${zielZusatz}.dxf`, dxfBauen(gebaeude, ziel), 0);
   senden({ art: 'fertig', fehlen });
 }
 
