@@ -4467,7 +4467,10 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       const klick = sel => { const b = typeof sel === 'string' ? $(sel) : sel; if (b && !b.hidden && !b.disabled) b.click(); };
       if (g.darstellung && gelaende && g.darstellung !== darstellung) darstellungSetzen(g.darstellung);
       // Färbung vor den Reglern: „Normalen“ und „Intensität“ stellen den Schatten selbst
-      if (g.faerbung && g.faerbung !== faerbungWahl) klick(`[data-faerbung="${g.faerbung}"]`);
+      /* Ohne Luftbild (PW-Viewer, Drohnenwolken) zeigt Realismus die eigenen Farben der Wolke —
+       * sonst blieb die vorige Färbung stehen, nach „Modell“ also Weiß (30.11.2026) */
+      const fWahl = g.faerbung === 'luftbild' && !info.luftbild ? (d.rgb ? 'rgb' : 'hoehe') : g.faerbung;
+      if (fWahl && fWahl !== faerbungWahl) klick(`[data-faerbung="${fWahl}"]`);
       if (Number.isFinite(g.groesse)) groesse.value = String(Math.min(400, Math.max(5, Math.round(g.groesse * 20) * 5)));
       edlRegler.value = String(g.edl);
       if (!lichtRegler.disabled) lichtRegler.value = String(g.licht);
