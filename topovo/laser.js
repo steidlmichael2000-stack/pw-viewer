@@ -1973,14 +1973,14 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    *  hinweglaufen statt ins Tal zu stürzen: steig = größte Steigung (sonst ungeglättet), luecke = so
    *  lange Stücke ohne Boden (Fluss unter der Brücke) werden geradlinig überbrückt, bruecke = das
    *  ganze Stück ist eine Brücke (OSM) und läuft gerade von Widerlager zu Widerlager. */
-  function aufBoden(pts, { steig = Infinity, luecke = 0, bruecke = false } = {}) {
+  function aufBoden(pts, { steig = Infinity, luecke = 0, bruecke = false, fahrbahn = false } = {}) {
     const stuecke = [];
     let lauf = [];
-    const ab = () => { if (lauf.length > 1) stuecke.push(...ausgleichen(lauf, steig, luecke, bruecke)); lauf = []; };
+    const ab = () => { if (lauf.length > 1) stuecke.push(...ausgleichen(fahrbahn ? aufFahrbahn(lauf) : lauf, steig, luecke, bruecke)); lauf = []; };
     const setzen = (x, y) => {
       if (Math.abs(x) > halb || Math.abs(y) > halb) { ab(); return; }
       const b = bodenHoehe(x, y);
-      lauf.push({ x, y, z: b ? b.z : NaN });
+      lauf.push({ x, y, z: b ? b.z : NaN, frei: !b || b.interpoliert });
     };
     for (let i = 0; i < pts.length; i++) {
       const x = pts[i][0] - d.mitte[0], y = pts[i][1] - d.mitte[1];
@@ -1993,6 +1993,37 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     }
     ab();
     return stuecke;
+  }
+  /** Brückenfahrbahn an (x, y) aus dem Bodenraster (laser-werk.js, brueckenSuchen), sonst NaN. */
+  function fahrbahnHoehe(x, y) {
+    const G = d.gitter;
+    if (!G || !G.deck) return NaN;
+    const cx = Math.floor((x - G.x0) / G.zelle), cy = Math.floor((y - G.y0) / G.zelle);
+    if (cx < 0 || cy < 0 || cx >= G.nx || cy >= G.ny) return NaN;
+    // Die Zelle selbst oder eine Nachbarin: am Rand der Fahrbahn fehlen einzelne Zellen
+    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const qx = cx + dx, qy = cy + dy;
+      if (qx < 0 || qy < 0 || qx >= G.nx || qy >= G.ny) continue;
+      const v = G.deck[qy * G.nx + qx];
+      if (v === v) return v;
+    }
+    return NaN;
+  }
+  /** Über Brücken (30.11.2026): Wo eine Fahrbahn erkannt ist, nimmt die Linie die Höhe, die zu ihrem
+   *  bisherigen Lauf passt — die Straße auf der Brücke die Fahrbahn, die Bahn darunter den Boden.
+   *  Beginnt die Linie auf der Brücke (kein gemessener Boden darunter), gilt die Fahrbahn. */
+  function aufFahrbahn(lauf) {
+    let vorher = NaN;
+    return lauf.map(p => {
+      const f = fahrbahnHoehe(p.x, p.y);
+      let z = p.z;
+      if (f === f) {
+        if (vorher !== vorher) { if (p.frei || z !== z) z = f; }
+        else if (z !== z || Math.abs(f - vorher) < Math.abs(z - vorher)) z = f;
+      }
+      if (z === z) vorher = z;
+      return { ...p, z };
+    });
   }
   /** Ein abgetasteter Lauf [{x, y, z (NaN = kein Boden)}] → Stücke aus Vector3, ausgeglichen (siehe aufBoden). */
   function ausgleichen(lauf, steig, luecke, bruecke) {
@@ -2045,8 +2076,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     return raus;
   }
   /* Größte Steigung für den Ausgleich: Bahn 6 %, Straßen nach Stufe (Haupt, Neben, Weg) */
-  const ACHS_AUSGLEICH = { steig: 0.06, luecke: 150 };
-  const STR_AUSGLEICH = [0.12, 0.18, 0.3].map(steig => ({ steig, luecke: 150 }));
+  const ACHS_AUSGLEICH = { steig: 0.06, luecke: 150, fahrbahn: true };
+  const STR_AUSGLEICH = [0.12, 0.18, 0.3].map(steig => ({ steig, luecke: 150, fahrbahn: true }));
   function auflLinie(punkte, mat) {
     const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(punkte), mat);
     l.renderOrder = 5;

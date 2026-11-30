@@ -43,6 +43,10 @@ importScripts('vendor/copc/copc.js');
 const BODEN_BVV = [2, 9, 23, 24];
 // NRW: 2, 9, 26 — jeder Ausschnitt-Auftrag bringt seine mit (app.js, LASER_LAENDER), der Export nimmt die zuletzt gesetzten
 let BODEN = new Set(BODEN_BVV);
+/* Was eine Brückenfahrbahn sein kann (30.11.2026): Die BVV legt Fahrbahnen oft in 20 „Objekte“, nicht in
+ * 22 „Brücke“; NRW hat 17. Gebäude (6) und Rauschen (7, 18) nie. Erkannt wird die Fahrbahn an der Form
+ * (gitterFertig), nicht an der Klasse allein. */
+const OBEN = new Set([1, 17, 20, 22]);
 
 let lazPerf = null;
 let abbruch = null;             // AbortController des laufenden Auftrags
@@ -1000,6 +1004,14 @@ async function ausschneiden({ kacheln, bereich, umriss, max, nurBoden, vorratMax
     if (gitter && BODEN.has(kl)) {
       const cx = Math.floor((e - e0) / gitter.zelle), cy = Math.floor((nn - n0) / gitter.zelle);
       if (cx >= 0 && cy >= 0 && cx < gitter.nx && cy < gitter.ny) { const c = cy * gitter.nx + cx; gitter.summe[c] += z; gitter.zahl[c]++; }
+    } else if (gitter && OBEN.has(kl)) {
+      const cx = Math.floor((e - e0) / gitter.zelle), cy = Math.floor((nn - n0) / gitter.zelle);
+      if (cx >= 0 && cy >= 0 && cx < gitter.nx && cy < gitter.ny) {
+        const c = cy * gitter.nx + cx;
+        if (z < gitter.oMin[c]) gitter.oMin[c] = z;
+        if (z > gitter.oMax[c]) gitter.oMax[c] = z;
+        if (gitter.oZahl[c] < 255) gitter.oZahl[c]++;
+      }
     }
     if (nurBoden && !BODEN.has(kl)) return;
     if (drin++ % schritt) return;
@@ -1314,7 +1326,7 @@ async function ausschneiden({ kacheln, bereich, umriss, max, nurBoden, vorratMax
     klassen: [...klassen].sort((a, b) => a[0] - b[0])
   };
   self.postMessage(ergebnis, [ergebnis.xyz.buffer, ergebnis.klasse.buffer, ergebnis.staerke.buffer, normalen.buffer,
-    ...(fertigGitter ? [fertigGitter.z.buffer, fertigGitter.art.buffer] : [])]);
+    ...(fertigGitter ? [fertigGitter.z.buffer, fertigGitter.art.buffer, ...(fertigGitter.deck ? [fertigGitter.deck.buffer] : [])] : [])]);
   } finally {
     if (pool) pool.ende();
     if (stueckP) stueckP.ende();
@@ -1334,7 +1346,8 @@ function gitterAnlegen({ e0, n0, e1, n1 }, maxZellen) {
   let zelle = 0.5;
   while (Math.ceil((e1 - e0) / zelle) * Math.ceil((n1 - n0) / zelle) > maxZellen) zelle *= 2;
   const nx = Math.ceil((e1 - e0) / zelle), ny = Math.ceil((n1 - n0) / zelle);
-  return { zelle, nx, ny, summe: new Float64Array(nx * ny), zahl: new Uint32Array(nx * ny) };
+  return { zelle, nx, ny, summe: new Float64Array(nx * ny), zahl: new Uint32Array(nx * ny),
+    oMin: new Float32Array(nx * ny).fill(Infinity), oMax: new Float32Array(nx * ny).fill(-Infinity), oZahl: new Uint8Array(nx * ny) };
 }
 
 /** Mittelwerte bilden, Lücken füllen (unter Häusern, dichtem Wald, Brücken). Gefüllt über eine
@@ -1351,21 +1364,26 @@ function gitterFertig(g, { e0, n0 }, maske, zMin, ce, cn) {
   }
   g.summe = g.zahl = null;
   if (!belegt) return null;
+  const deck = brueckenSuchen(g, z, art, zMin);
   // Pyramide nach oben
-  const stufen = [{ w: nx, h: ny, v: z }];
+  // Neben dem Mittel das Minimum je Stufe: unter einer Brücke füllt das Tiefste (brueckeFuellen)
+  const stufen = [{ w: nx, h: ny, v: z, tief: deck ? z.slice() : null }];
   while (stufen[stufen.length - 1].w > 1 || stufen[stufen.length - 1].h > 1) {
     const u = stufen[stufen.length - 1], w = Math.ceil(u.w / 2), h = Math.ceil(u.h / 2), v = new Float32Array(w * h);
+    const tief = deck ? new Float32Array(w * h) : null;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      let s = 0, a = 0;
+      let s = 0, a = 0, t = Infinity;
       for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
         const xx = 2 * x + dx, yy = 2 * y + dy;
         if (xx >= u.w || yy >= u.h) continue;
         const q = u.v[yy * u.w + xx];
         if (q === q) { s += q; a++; }
+        if (tief) { const r = u.tief[yy * u.w + xx]; if (r < t) t = r; }
       }
       v[y * w + x] = a ? s / a : NaN;
+      if (tief) tief[y * w + x] = t === Infinity ? NaN : t;
     }
-    stufen.push({ w, h, v });
+    stufen.push({ w, h, v, tief });
   }
   /* Wo im Umkreis von rund 32 m gar kein Bodenpunkt liegt (außerhalb der Kacheln, Wasser ohne
    * Echo), bleibt das Raster leer statt eine erfundene Ebene zu zeigen: ist die Zelle der Stufe,
@@ -1396,6 +1414,55 @@ function gitterFertig(g, { e0, n0 }, maske, zMin, ce, cn) {
       u.v[c] = gw ? s / gw : o.v[(y >> 1) * o.w + (x >> 1)];
     }
   }
+  /* Unter einer Brücke (deck): nicht das Mittel aus Fahrbahnrampe und Talgrund — das hing als zweite, eingesackte
+   * Fahrbahn im Einschnitt —, sondern das Tiefste der nächsten Stufe, die Boden kennt, höchstens 8 m weit (eine
+   * flache Fläche ganz ohne Boden darunter, etwa ein Teich, bleibt so außen vor). Bleibt die Fahrbahn dann keine
+   * 2,5 m darüber oder ist das Stück kleiner als 20 m², war es keine Brücke. Und unter einer Brücke läuft der tiefe
+   * Boden auf zwei gegenüberliegenden Seiten heraus (Einschnitt, Bach, Straße) — bei einem Dach oder einer Terrasse
+   * am Hang nur auf einer: dort bliebe sonst eine Grube im Gelände. */
+  if (deck) {
+    const tiefe = new Float32Array(N).fill(NaN);
+    for (let c = 0; c < N; c++) {
+      if (deck[c] !== deck[c] || art[c] === 2) { deck[c] = NaN; continue; }
+      if (art[c] === 0) { if (deck[c] - z[c] < 2.5) deck[c] = NaN; continue; }
+      const x = c % nx, y = (c / nx) | 0;
+      let t = NaN;
+      for (let k = 1; k < stufen.length && t !== t && zelle * (1 << k) <= 8; k++) { const o = stufen[k]; t = o.tief[(y >> k) * o.w + (x >> k)]; }
+      if (t === t && deck[c] - t >= 2.5) tiefe[c] = t; else deck[c] = NaN;
+    }
+    const minZellen = Math.ceil(20 / (zelle * zelle)), gesehen = new Uint8Array(N), stapel = [], teil = [];
+    /** Gemessener Boden am Rand, kaum höher als das Tiefste darunter, in zwei gegenüberliegenden Achteln. */
+    const durchgang = teil => {
+      let mx = 0, my = 0;
+      for (const q of teil) { mx += q % nx; my += (q / nx) | 0; }
+      mx /= teil.length; my /= teil.length;
+      const achtel = new Uint8Array(8);
+      for (const q of teil) {
+        if (tiefe[q] !== tiefe[q]) continue;
+        const x = q % nx;
+        for (const r of [x > 0 ? q - 1 : -1, x < nx - 1 ? q + 1 : -1, q - nx, q + nx]) {
+          if (r < 0 || r >= N || art[r] !== 0 || deck[r] === deck[r] || z[r] > tiefe[q] + 1) continue;
+          const w = Math.atan2(((r / nx) | 0) - my, (r % nx) - mx);
+          achtel[((Math.round(w / (Math.PI / 4)) % 8) + 8) % 8] = 1;
+        }
+      }
+      for (let k = 0; k < 4; k++) if (achtel[k] && achtel[k + 4]) return true;
+      return false;
+    };
+    for (let c = 0; c < N; c++) {
+      if (deck[c] !== deck[c] || gesehen[c]) continue;
+      stapel.push(c); gesehen[c] = 1; teil.length = 0;
+      while (stapel.length) {
+        const q = stapel.pop(), x = q % nx;
+        teil.push(q);
+        for (const r of [x > 0 ? q - 1 : -1, x < nx - 1 ? q + 1 : -1, q - nx, q + nx]) {
+          if (r >= 0 && r < N && !gesehen[r] && deck[r] === deck[r]) { gesehen[r] = 1; stapel.push(r); }
+        }
+      }
+      if (teil.length < minZellen || !durchgang(teil)) for (const q of teil) deck[q] = NaN;
+      else for (const q of teil) if (tiefe[q] === tiefe[q]) z[q] = tiefe[q];
+    }
+  }
   // Etwas glätten, nur in den gefüllten Zellen
   const offen = [];
   for (let c = 0; c < N; c++) if (art[c] === 1) offen.push(c);
@@ -1422,7 +1489,46 @@ function gitterFertig(g, { e0, n0 }, maske, zMin, ce, cn) {
     return false;
   });
   for (const c of nurDichte) art[c] = 0;
-  return { z, art, nx, ny, zelle, x0: e0 - ce, y0: n0 - cn };
+  let mitDeck = false;
+  if (deck) for (let c = 0; c < N && !mitDeck; c++) if (deck[c] === deck[c]) mitDeck = true;
+  return { z, art, nx, ny, zelle, x0: e0 - ce, y0: n0 - cn, deck: mitDeck ? deck : null };
+}
+
+/** Brückenfahrbahnen im Raster: Zellen mit einer flachen Schicht über dem Boden (OBEN, höchstens 0,5 m
+ *  Spanne), die ohne Stufe an gemessenen Boden anschließt — Fahrbahn an Rampe, Brücke an Damm. Bäume,
+ *  Autos und Dächer haben eine Stufe zum Boden und werden so nicht erreicht. Ergebnis: Höhe der Schicht
+ *  (über zMin) je Zelle, sonst NaN; null, wenn nichts in Frage kommt. Ob darunter Platz ist (≥ 2 m),
+ *  prüft gitterFertig nach dem Füllen. */
+function brueckenSuchen(g, z, art, zMin) {
+  const { nx, ny, zelle, oMin, oMax, oZahl } = g, N = nx * ny;
+  g.oMin = g.oMax = g.oZahl = null;
+  const schicht = new Float32Array(N).fill(NaN);
+  let da = 0;
+  for (let c = 0; c < N; c++) if (oZahl[c] >= 2 && oMax[c] - oMin[c] <= 0.5) { schicht[c] = (oMin[c] + oMax[c]) / 2 - zMin; da++; }
+  if (!da) return null;
+  const stufe = 0.3 + 0.3 * zelle, deck = new Float32Array(N).fill(NaN), schlange = new Int32Array(N);
+  let kopf = 0, ende = 0;
+  for (let c = 0; c < N; c++) if (art[c] === 0) schlange[ende++] = c;
+  const nachbar = (c, q, ref) => {
+    if (deck[q] === deck[q] || schicht[q] !== schicht[q] || Math.abs(schicht[q] - ref) > stufe) return;
+    deck[q] = schicht[q];
+    schlange[ende++] = q;
+  };
+  while (kopf < ende) {
+    const c = schlange[kopf++], x = c % nx, ref = deck[c] === deck[c] ? deck[c] : z[c];
+    if (ref !== ref) continue;
+    if (x > 0) nachbar(c, c - 1, ref);
+    if (x < nx - 1) nachbar(c, c + 1, ref);
+    if (c >= nx) nachbar(c, c - nx, ref);
+    if (c < N - nx) nachbar(c, c + nx, ref);
+  }
+  // Nur, was über einer Lücke im Boden oder deutlich über dem Boden liegt, ist ein Kandidat
+  let kand = 0;
+  for (let c = 0; c < N; c++) {
+    if (deck[c] !== deck[c]) continue;
+    if (art[c] === 1 || deck[c] - z[c] >= 2) kand++; else deck[c] = NaN;
+  }
+  return kand ? deck : null;
 }
 
 /* Normalen je Punkt: Hauptachsen der Nachbarn im Umkreis r (Kovarianz, die
