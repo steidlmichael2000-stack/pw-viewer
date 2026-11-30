@@ -313,9 +313,15 @@ const GEB_VS = `
     vUv = clamp((position.xy + halbSeite) / (2.0 * halbSeite), 0.0, 1.0);
     #endif
   }`;
+/* IM_ZIEL (30.11.2026): deckende Gebäude (Dach im Luftbild) gehen mit ins Bild der Punkte, vor
+ * EDL_FS — so bekommen sie Kanten und werfen Verdeckung auf den Boden an der Wand. Dort verdeckt
+ * die Tiefenprüfung der Grafikkarte; die Tiefe der Punkte zu lesen ginge nicht (Rückkopplung,
+ * es ist dasselbe Ziel). */
 const GEB_FS = `
   precision highp float;
+  #ifndef IM_ZIEL
   uniform highp sampler2D tiefe;
+  #endif
   uniform float nah, fern, ortho, deckung;
   uniform vec3 farbe;
   uniform int boxModus;
@@ -345,8 +351,10 @@ const GEB_FS = `
       vec2 uvU = vLokal.xy / umrissSeite + 0.5;
       if (any(lessThan(uvU, vec2(0.0))) || any(greaterThan(uvU, vec2(1.0))) || texture2D(umrissTex, uvU).a < 0.5) discard;
     }
+    #ifndef IM_ZIEL
     float t = texelFetch(tiefe, ivec2(gl_FragCoord.xy), 0).r;
     if (t < 1.0 && linear(gl_FragCoord.z) > linear(t) + 0.3) discard;
+    #endif
     #ifdef DACHBILD
     // Dach deckend in der Farbe des Luftbilds, das Licht nur angedeutet (das Bild hat schon Schatten)
     if (vDach > 0.5) { gl_FragColor = vec4(texture2D(bild, vUv).rgb * mix(1.0, vHell, 0.35), 1.0); return; }
@@ -879,6 +887,10 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       halbSeite: { value: info.seite / 2 }, bild: { value: null } } });
   const gebKanteMat = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, transparent: true,
     uniforms: { ...gebUniforms(), kante: { value: 1 }, deckung: { value: 0.9 }, farbe: { value: new THREE.Color(1, 1, 1) } } });
+  /* Dieselben Gebäude deckend im Bild der Punkte (IM_ZIEL, nur mit Dach im Luftbild): teilt sich die
+   * Uniforms mit gebFlaecheMat, ohne den Sampler der Tiefe. */
+  const gebZielMat = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, side: THREE.DoubleSide,
+    depthWrite: true, defines: { IM_ZIEL: '', DACHBILD: '' }, uniforms: gebFlaecheMat.uniforms });
 
   const steuerung = new OrbitControls(kamera, flaeche);
   steuerung.enableDamping = true;
@@ -1121,7 +1133,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * ein Tipp auf die Zeile klappt die ganze auf und wieder zu. */
   const fuss = $('.lz-fuss');
   const quellenNeu = () => {
-    const was = [info.datenName || 'Laserdaten', luftbild && 'Luftbild', geb && 'Gebäude LoD2', kataster && kataster.gruppe.visible && 'Parzellarkarte'].filter(Boolean);
+    const was = [info.datenName || 'Laserdaten', luftbild && 'Luftbild', geb && 'Gebäude LoD2',
+      baeume && baeume.amtlich && baeume.gruppe.visible && 'Bäume', kataster && kataster.gruppe.visible && 'Parzellarkarte'].filter(Boolean);
     const mitAchsen = achsen && achsen.anzahl, mitStr = strassen && strassen.gruppe.visible;
     const mitGipfel = (gipfelAufl && gipfelAufl.gruppe.visible) || zielIstGipfel;
     const osm = [mitStr && 'Straßen', mitGipfel && 'Gipfel'].filter(Boolean);
@@ -1645,8 +1658,9 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     }
     gebArt = art;
     const weiss = art === 'weiss';
-    gebFlaecheMat.uniforms.farbe.value.setRGB(...(weiss ? [0.95, 0.95, 0.94] : [0.86, 0.88, 0.92]));
-    gebFlaecheMat.uniforms.deckung.value = weiss ? 1 : 0.5;
+    // Mit Luftbild-Dach deckende Wände in hellem Putzton statt Glas (30.11.2026, Realismus)
+    gebFlaecheMat.uniforms.farbe.value.setRGB(...(weiss ? [0.95, 0.95, 0.94] : art === 'luftbild' ? [0.84, 0.82, 0.78] : [0.86, 0.88, 0.92]));
+    gebFlaecheMat.uniforms.deckung.value = weiss || art === 'luftbild' ? 1 : 0.5;
     gebKanteMat.uniforms.deckung.value = weiss ? 0.35 : 0.9;
     dachBild = art === 'luftbild';
     knoepfe.forEach(x => x.classList.toggle('is-on', x.dataset.dach === art));
@@ -1706,14 +1720,18 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * Boden je Zelle (Kronenmodell), geglättet; Spitzen sind die höchsten Zellen in einem Fenster,
    * das mit der Baumhöhe wächst. Die Krone reicht in acht Richtungen, bis das Modell unter 40 %
    * der Höhe fällt oder wieder ansteigt (nächster Baum). Gezeichnet als Ellipsoid auf einem Stamm,
-   * alles in einer Geometrie mit dem Shader der Gebäude (verdeckt von Punkten und Gelände). */
-  let baeume = null;
+   * alles in einer Geometrie mit dem Shader der Gebäude (verdeckt von Punkten und Gelände).
+   * Mit amtlichen Bäumen (30.11.2026, info.baumpunkte, nur Bayern): außerhalb des Waldes stehen nur
+   * noch die Einzelbäume des LDBV (Lage und Höhe von dort, Krone aus dem Kronenmodell) — die Erkennung
+   * fand dort viel zu viele. Im Wald (Waldflächen derselben Karte) erkennt sie weiter selbst, denn
+   * dort führt das LDBV keine Einzelbäume. */
+  let baeume = null, baeumeLaden = false;
   const baumKnopf = $('.lz-baeume');
   const baumMat = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, depthWrite: true, side: THREE.DoubleSide,
     uniforms: { ...gebUniforms(), kante: { value: 0 }, deckung: { value: 1 }, farbe: { value: shaderFarbe(BAUM_FARBE) } } });
   const stammMat = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, depthWrite: true, side: THREE.DoubleSide,
     uniforms: { ...gebUniforms(), kante: { value: 0 }, deckung: { value: 1 }, farbe: { value: shaderFarbe(STAMM_FARBE) } } });
-  function baeumeFinden() {
+  function baeumeFinden(amtlich = null) {
     // Boden je 2-m-Zelle (Mittel), Lücken unter dichtem Bewuchs von den Nachbarn gefüllt
     const GZ = 2, gb = Math.ceil(info.seite / GZ) + 1, gs = new Float32Array(gb * gb), gn = new Uint16Array(gb * gb);
     const zellAus = (v, z, b) => Math.min(b - 1, Math.max(0, Math.floor((v + halb) / z)));
@@ -1756,6 +1774,24 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         if (qx >= 0 && qy >= 0 && qx < b && qy < b) haus[qy * b + qx] = 1;
       }
     }
+    // Waldmaske im Raster des Kronenmodells (Zeilenfüllung, gerade/ungerade über alle Umringe)
+    let wald = null;
+    if (amtlich) {
+      wald = new Uint8Array(b * b);
+      const ringe = amtlich.wald.map(r => r.map(([e, nn]) => [(e - d.mitte[0] + halb) / Z, (nn - d.mitte[1] + halb) / Z]));
+      for (let y = 0; y < b; y++) {
+        const yy = y + 0.5, xs = [];
+        for (const r of ringe) for (let k = 0; k + 1 < r.length; k++) {
+          const [ax, ay] = r[k], [bx, by] = r[k + 1];
+          if ((ay <= yy) !== (by <= yy)) xs.push(ax + (yy - ay) / (by - ay) * (bx - ax));
+        }
+        xs.sort((p, q) => p - q);
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+          const xa = Math.max(0, Math.ceil(xs[k] - 0.5)), xb = Math.min(b - 1, Math.floor(xs[k + 1] - 0.5));
+          for (let x = xa; x <= xb; x++) wald[y * b + x] = 1;
+        }
+      }
+    }
     for (let i = 0; i < n; i++) {
       if (!BAUM_KLASSEN.has(d.klasse[i])) continue;
       const x = d.xyz[3 * i], y = d.xyz[3 * i + 1], g = bodenAn(x, y);
@@ -1791,9 +1827,47 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     const gl = glaetten(glaetten(chm));
     const liste = [];
     const RICHTUNG = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    // Kronenradius: in acht Richtungen, bis das Modell unter 40 % fällt oder wieder ansteigt
+    const kronenRadius = (x, y, h) => {
+      let summe = 0;
+      for (const [rx, ry] of RICHTUNG) {
+        const schritt = Math.hypot(rx, ry) * Z;
+        let k = 1, vorher = h;
+        for (; k * schritt < 12; k++) {
+          const qx = x + rx * k, qy = y + ry * k;
+          if (qx < 0 || qy < 0 || qx >= b || qy >= b) break;
+          const v = gl[qy * b + qx];
+          if (v < h * 0.4 || v > vorher + 0.4) break;
+          vorher = v;
+        }
+        summe += (k - 0.5) * schritt;
+      }
+      return Math.min(12, Math.max(1, summe / RICHTUNG.length));
+    };
+    if (amtlich) {
+      for (const t of amtlich.baeume) {
+        const px = t.e - d.mitte[0], py = t.n - d.mitte[1];
+        if (!imGebiet(px, py)) continue;
+        const x = zellAus(px, Z, b), y = zellAus(py, Z, b);
+        if (wald[y * b + x]) continue;                       // im Wald gilt die Erkennung
+        // Höchste Stelle des Kronenmodells bis 2 m um den Punkt: dort sitzt die Krone
+        const w = Math.max(1, Math.round(2 / Z));
+        let bx = x, by = y, bh = -1;
+        for (let dy = -w; dy <= w; dy++) for (let dx = -w; dx <= w; dx++) {
+          const qx = x + dx, qy = y + dy;
+          if (qx < 0 || qy < 0 || qx >= b || qy >= b) continue;
+          if (gl[qy * b + qx] > bh) { bh = gl[qy * b + qx]; bx = qx; by = qy; }
+        }
+        const hc = chm[by * b + bx];
+        // Steht dort im Laser nichts Hohes mehr (gefällt), bleibt der Baum weg
+        if (!(hc > 2.5) && !(bh > 2.5)) continue;
+        const h = Math.max(hc || 0, bh);
+        liste.push({ x: px, y: py, z: bodenAn(px, py), h, r: kronenRadius(bx, by, bh > 0 ? bh : h) });
+      }
+    }
     for (let y = 2; y < b - 2; y++) for (let x = 2; x < b - 2; x++) {
       const c = y * b + x, h = gl[c];
-      if (h < 3) continue;
+      if (h < 3 || (wald && !wald[c])) continue;
       const w = Math.max(1, Math.round(Math.min(4.5, 1.2 + 0.09 * h) / Z));
       let spitze = true, voll = 0, alle = 0;
       for (let dy = -w; dy <= w && spitze; dy++) for (let dx = -w; dx <= w; dx++) {
@@ -1811,20 +1885,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       let pa = 0, pt = 0;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { pa += alle[c + dy * b + dx]; pt += tief[c + dy * b + dx]; }
       if (pt < pa * 0.15) continue;
-      let summe = 0;
-      for (const [rx, ry] of RICHTUNG) {
-        const schritt = Math.hypot(rx, ry) * Z;
-        let k = 1, vorher = h;
-        for (; k * schritt < 12; k++) {
-          const qx = x + rx * k, qy = y + ry * k;
-          if (qx < 0 || qy < 0 || qx >= b || qy >= b) break;
-          const v = gl[qy * b + qx];
-          if (v < h * 0.4 || v > vorher + 0.4) break;
-          vorher = v;
-        }
-        summe += (k - 0.5) * schritt;
-      }
-      const r = Math.min(12, Math.max(1, summe / RICHTUNG.length));
+      const r = kronenRadius(x, y, h);
       const px = -halb + (x + 0.5) * Z, py = -halb + (y + 0.5) * Z;
       if (!imGebiet(px, py)) continue;
       liste.push({ x: px, y: py, z: bodenAn(px, py), h: chm[c] || h, r });
@@ -1871,14 +1932,30 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     gebSzene.add(gruppe);
     return { gruppe, anzahl: liste.length };
   }
-  function baeumeZeigen(an) {
+  let baeumeWunsch = false;           // während die amtlichen Bäume laden, kann der Schalter wieder aus gehen
+  async function baeumeZeigen(an) {
+    baeumeWunsch = an;
     if (an && !baeume) {
-      const t0 = performance.now(), liste = baeumeFinden();
+      if (baeumeLaden) return;
+      let amtlich = null;
+      if (info.baumpunkte) {
+        baeumeLaden = true;
+        baumKnopf.classList.add('laedt');
+        baumKnopf.querySelector('small').textContent = 'lädt …';
+        try { amtlich = await info.baumpunkte(d.mitte[0] - halb, d.mitte[1] - halb, d.mitte[0] + halb, d.mitte[1] + halb); }
+        catch (err) { console.warn(err); hinweis('Die amtlichen Bäume ließen sich nicht laden — alle Bäume sind erkannt.'); }
+        finally { baeumeLaden = false; baumKnopf.classList.remove('laedt'); }
+        if (!laeuft || baeume) return;
+      }
+      const t0 = performance.now(), liste = baeumeFinden(amtlich);
       baeume = baeumeBauen(liste);
-      console.info(`Bäume: ${liste.length} in ${Math.round(performance.now() - t0)} ms`);
+      baeume.amtlich = !!amtlich;
+      console.info(`Bäume: ${liste.length}${amtlich ? ` (${amtlich.baeume.length} amtlich im Rechteck, ${amtlich.wald.length} Waldflächen)` : ''} in ${Math.round(performance.now() - t0)} ms`);
       if (!liste.length) hinweis('Im Ausschnitt ließ sich kein Baum erkennen.');
+      an = baeumeWunsch;
     }
     if (baeume) baeume.gruppe.visible = an;
+    quellenNeu();
     baumKnopf.classList.toggle('is-on', an);
     baumKnopf.setAttribute('aria-pressed', String(an));
     baumKnopf.querySelector('small').textContent = an ? `${baeume.anzahl.toLocaleString('de-DE')} Bäume` : 'aus';
@@ -4075,9 +4152,20 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     const regenGelaende = regen && regenAnsicht !== 'punkte';
     const gelTiefe = !!gelaende && !regenGelaende;
     auflSzene.traverse(o => { if (o.material) o.material.depthTest = gelTiefe; });
+    /* Gebäude mit Dach im Luftbild gehen mit ins Bild der Punkte (gebZielMat): Kanten und
+     * Verdeckung wirken dann auch an ihnen. Die Linien der Kanten bleiben dann weg. */
+    const gebImZiel = !!(geb && geb.gruppe.visible && dachBild && dachTextur);
+    const [gebFlaeche, gebKante] = geb ? geb.gruppe.children : [];
     renderer.setRenderTarget(ziel);
     renderer.clear();
     renderer.render(szene, kamera);
+    if (gebImZiel) {
+      renderer.autoClear = false;
+      gebFlaeche.material = gebZielMat;
+      gebZielMat.colorWrite = true;
+      renderer.render(gebFlaeche, kamera);
+      renderer.autoClear = true;
+    }
     renderer.setRenderTarget(null);
     renderer.clear();
     renderer.render(schirmSzene, schirmKamera);
@@ -4094,7 +4182,15 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       gelaende.visible = sichtbar;
     }
     if (regen) renderer.render(regen.szene, kamera);
+    if (gebImZiel) {
+      // Schon im Bild — hier nur noch die Tiefe, damit die Auflagen hinter Häusern verschwinden
+      gebZielMat.colorWrite = false;
+      renderer.render(gebFlaeche, kamera);
+      gebZielMat.colorWrite = true;
+      geb.gruppe.visible = false;
+    }
     if ((geb && geb.gruppe.visible) || (baeume && baeume.gruppe.visible) || (sockel && sockel.visible)) renderer.render(gebSzene, kamera);
+    if (geb) { geb.gruppe.visible = gebImZiel || geb.gruppe.visible; gebFlaeche.material = gebFlaecheMat; }
     if (effekte.linien) renderer.render(linienSzene, kamera);
     boxKlippen();
     /* KML-Punkte hinter oder unter der Geländefläche (30.11.2026 gewünscht): erst blass ohne Tiefentest,
@@ -4341,8 +4437,9 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * Tablet abgelesen). Anders als einstAnwenden schalten sie auch aus. groesse in Metern;
    * fehlt sie, bleibt die Punktgröße. klassenAus: diese Klassen aus, alle anderen an; nurBoden: nur BODEN an. */
   const STILE = {
-    realismus: { darstellung: 'gelaende', groesse: 0.4, faerbung: 'luftbild', licht: 0, edl: 0,
-      effekte: { verdeckung: false, kugeln: true, linien: false }, klassenAus: [6, 18],
+    // 30.11.2026: etwas Schatten, Kanten und Verdeckung dazu (vorher 0 / 0 / aus) — das Luftbild allein wirkte flach
+    realismus: { darstellung: 'gelaende', groesse: 0.4, faerbung: 'luftbild', licht: 35, edl: 15,
+      effekte: { verdeckung: true, kugeln: true, linien: false }, klassenAus: [6, 18],
       geb: true, dach: 'luftbild', sockel: false, achsen: true, strassen: true, kataster: false, kamera: 'perspektive', grund: 'verlauf' },
     hoehe: { darstellung: 'gelaende', groesse: 0.4, faerbung: 'hoehe', licht: 55, edl: 20,
       effekte: { verdeckung: true, kugeln: true, linien: true }, klassenAus: [6, 18],
@@ -4442,7 +4539,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     strMats.forEach(m => m.dispose());
     achsMat.dispose(); zielMat.dispose(); zielLinieMat.dispose(); kmlMats.forEach(m => m.dispose()); kmlSymTex.forEach(t => t.dispose());
     if (kmlAufl) kmlAufl.symGruppe.traverse(o => { if (o.isPoints) { o.geometry.dispose(); o.material.dispose(); } });
-    gebFlaecheMat.dispose(); gebKanteMat.dispose(); if (dachTextur) dachTextur.dispose(); linienMat.dispose(); linienHauptMat.dispose();
+    gebFlaecheMat.dispose(); gebKanteMat.dispose(); gebZielMat.dispose(); if (dachTextur) dachTextur.dispose(); linienMat.dispose(); linienHauptMat.dispose();
     linienSzene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
     if (regen) regen.entsorgen();
     geo.dispose(); material.dispose(); edl.dispose(); ziel.dispose(); schirm.geometry.dispose();

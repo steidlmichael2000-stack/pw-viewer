@@ -1145,6 +1145,13 @@ input[type="range"] { min-width: 0; }
   color: var(--accent);
 }
 .kml-km small { margin-top: 1px; color: var(--muted); font-weight: 400; }
+/* Gesetzter Punkt: vier Knöpfe als 2 × 2, Symbol über dem Wort (30.11.2026). Bleiben drei, nimmt der
+   letzte die ganze Reihe. */
+.kml-pop span.kml-zeile { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.kml-raster { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 9px; min-width: 236px; }
+.kml-raster .kml-km { margin-top: 0; padding: 8px 6px 7px; text-align: center; }
+.kml-raster .kml-km[data-ik]::before { display: block; margin: 0 auto 3px; vertical-align: 0; }
+.kml-raster .kml-km:nth-child(3):last-child { grid-column: 1 / -1; }
 .kml-km:active { filter: brightness(1.15); }
 
 /* Von Hand gesetzter Punkt: bewusst anders als die Stecknadel des Ergebnisses,
