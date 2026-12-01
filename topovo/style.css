@@ -1082,6 +1082,17 @@ input[type="range"] { min-width: 0; }
 
 /* inline würde die Grundlinie mitrechnen und das Symbol um ein Haar versetzen */
 .kml-sym svg { display: block; }
+/* Eine ganze Datei weit draußen als ein Symbol (kmlAnsichtAkte): Dateifarbe, weißer Ring wie die
+   Punktsymbole, die Anzahl darin */
+.kml-sammel span {
+  display: flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; box-sizing: border-box; border-radius: 50%;
+  background: var(--farbe); border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .45);
+  color: #fff; font-size: .62rem; font-weight: 700; line-height: 1;
+  text-shadow: 0 0 2px rgba(0, 0, 0, .6); font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
 /* Festpunkte (fpSymbolSvg): ein leichter Schatten hebt sie vom Luftbild ab */
 .fp-sym svg { display: block; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .55)); }
 
@@ -1211,6 +1222,8 @@ input[type="range"] { min-width: 0; }
   background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); color: var(--text);
   box-shadow: 0 10px 40px rgba(0, 0, 0, .4); }
 .cam-spieler-kopf { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+/* Das × steht sonst absolut in der Ecke und der lange Titel lief darunter (01.12.2026 am Xiaomi: 26 px) */
+.cam-spieler-kopf .bb-close { position: static; flex: none; margin: -6px -6px -6px 0; }
 .cam-spieler-kopf b { flex: 1; min-width: 0; font-size: .9rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cam-spieler-bild { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-klein); overflow: hidden; background: #000; }
 .cam-spieler-bild iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
@@ -1485,6 +1498,10 @@ input[type="range"] { min-width: 0; }
   font: inherit; font-size: .74rem; font-weight: 600; cursor: pointer;
 }
 .prof-art button + button { border-left: 1px solid var(--line); }
+/* Außenecken mitrunden: Der Ring des gewählten Knopfs ist ein innerer Schatten und wurde an der
+ * runden Fassung (overflow: hidden) sonst eckig abgeschnitten */
+.prof-art button:first-child { border-radius: var(--r-knopf) 0 0 var(--r-knopf); }
+.prof-art button:last-child { border-radius: 0 var(--r-knopf) var(--r-knopf) 0; }
 .prof-art button.is-on { background: var(--accent-flaeche); color: var(--accent-ink); }
 /* Teilen als PDF, rechts im Kopf vor dem Schließkreuz */
 .prof-teilen {
@@ -2787,3 +2804,27 @@ body { font-variant-numeric: tabular-nums; }
 @media (max-width: 1009px) and (orientation: portrait) {
   .bar-top { margin-top: calc(4px + var(--sa-oben)); }
 }
+
+/* Tablet hochkant (600–1009 px breit, 30.11.2026): Die Leisten standen 640 px breit mitten im
+ * Bild, der Knopf „Google Maps“ allein fast 400 px. Wie beim Handy quer: Knopfsäule ins Eck
+ * unten rechts, Leisten mittig und schmaler, so dass sie die Säule nicht berühren. */
+@media (min-width: 600px) and (max-width: 1009px) and (orientation: portrait) {
+  :root { --saeule: var(--gap); --grund: 6px; }
+  .bar, .quellen, .live, .radar, .sheet { width: min(520px, calc(100% - 2 * (42px + 2 * var(--gap)))); }
+  /* Das Messmenü steht wie beim Handy quer über einer offenen Leiste */
+  .mess-menue { z-index: 510; }
+}
+
+/* Profil am Handy quer (30.11.2026): Diagramm und Regler nebeneinander statt untereinander — die
+ * Leiste rollte sonst und deckte fast die ganze Karte samt der gesuchten Stelle zu. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1009px) {
+  #profOben { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); column-gap: 14px; align-items: center; }
+  #profOben > * { grid-column: 1 / -1; }
+  #profOben > .prof-bild { grid-column: 1; }
+  #profOben > .prof-regler { grid-column: 2; margin-top: 6px; padding-top: 0; border-top: 0; }
+  /* „+1,7 MB“ passt neben „Oberfläche“ nicht in die halbe Breite und wurde abgeschnitten */
+  #profOben .prof-ebenen small { display: none; }
+}
+
+/* KML-Symbole beim Ende einer Drehung ohne Übergang neu setzen (kmlDrehBinden in app.js) */
+.ohne-uebergang .leaflet-marker-icon { transition: none !important; }

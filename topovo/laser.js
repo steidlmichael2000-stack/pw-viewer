@@ -3114,8 +3114,16 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       for (const z of pdfUmbrechen(quellen, B - 2 * RAND - 90, 6.5).slice(0, 2)) { S.text(RAND, qy, z, { groesse: 6.5, farbe: FEIN }); qy += 8.5; }
       S.text(B - RAND, H - RAND - 14, 'Erstellt mit Topovo', { groesse: 6.5, farbe: FEIN, anker: 'end' });
       const zz = n => String(n).padStart(2, '0'), j = new Date();
-      speichern(`Festpunktuebersicht_${j.getFullYear()}-${zz(j.getMonth() + 1)}-${zz(j.getDate())}.pdf`,
-        new Blob([await dok.bytes()], { type: 'application/pdf' }));
+      const name = `Festpunktuebersicht_${j.getFullYear()}-${zz(j.getMonth() + 1)}-${zz(j.getDate())}.pdf`;
+      const blob = new Blob([await dok.bytes()], { type: 'application/pdf' });
+      // Am Handy gleich in den Teilen-Dialog (01.12.2026 so gewünscht), sonst und wenn das scheitert als Download
+      const datei = new File([blob], name, { type: 'application/pdf' });
+      let geteilt = false;
+      if (!desktop.matches && navigator.canShare && navigator.canShare({ files: [datei] })) {
+        try { await navigator.share({ files: [datei], title: 'Festpunktübersicht' }); geteilt = true; }
+        catch (err) { geteilt = err && err.name === 'AbortError'; }   // abgebrochen: nichts weiter
+      }
+      if (!geteilt) speichern(name, blob);
     } catch (err) {
       console.warn(err);
       hinweis('Das PDF ließ sich nicht erstellen.');
@@ -3946,6 +3954,15 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (an) { tafelZeigen(false); menueZeigen(false); boxDialogWeg(); regenOeffnen(); }
   }
   regenKnopf.addEventListener('click', () => regenTafelZeigen(regenTafel.hidden));
+  /* „Ansicht als PDF“ auch am Handy (01.12.2026 so gewünscht): Der übrige Export bleibt am Desktop; am Handy
+   * steht der PDF-Teil als eigener Abschnitt am Ende der Tafel (Einstellungsknopf oben links), kein neuer Knopf. */
+  const pdfTeil = $('.lz-pdf-teil');
+  const pdfAbschnitt = document.createElement('details');
+  pdfAbschnitt.className = 'sheet-sec';
+  pdfAbschnitt.dataset.abschnitt = 'pdf';
+  pdfAbschnitt.hidden = true;
+  pdfAbschnitt.innerHTML = '<summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3h8l4 4v14h-12z"/><path d="M14.5 3v4h4M9 13h6M9 16.5h6"/></svg><h2>PDF</h2></summary>';
+  tafel.appendChild(pdfAbschnitt);
   function anordnen() {
     if (desktop.matches) {
       seite.querySelector('[data-bereich="darstellung"]').appendChild(tafel);
@@ -3954,6 +3971,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       m.appendChild(leiste);
       tafel.hidden = false;
       menue.hidden = false;
+      if (pdfTeil) { seite.querySelector('[data-bereich="export"]').appendChild(pdfTeil); pdfAbschnitt.hidden = true; }
       seite.querySelector('[data-bereich="export"]').before(regenSektion);
       regenSektion.querySelector('.lz-regen-vorher').after(regenKnoepfe);
       regenSektion.querySelector('.lz-regen-stand').after(regenWerteEl);
@@ -3961,6 +3979,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       regenTafelZeigen(false);
     } else {
       for (const el of [tafel, menue, leiste]) wurzel.insertBefore(el, fussVor);
+      if (pdfTeil) { pdfAbschnitt.appendChild(pdfTeil); pdfAbschnitt.hidden = false; }
       tafel.hidden = true;
       menue.hidden = true;
       einst.classList.remove('is-on');
