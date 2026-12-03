@@ -49,7 +49,12 @@ const KLASSEN_BB = {
   2: ['Boden', '#b9824d'],
   20: ['Letztes Echo, nicht Boden', '#d9d4c7']
 };
-const KLASSEN_JE = { nw: KLASSEN_NW, bb: KLASSEN_BB };
+/* Probe Baden-Württemberg (03.12.2026): keine Laserpunkte, sondern aus DGM1 und DOM1 erzeugt (laserBwProbe in app.js) */
+const KLASSEN_BW = {
+  2: ['Boden (DGM1)', '#b9824d'],
+  20: ['Oberfläche (DOM1)', '#4fb35a']
+};
+const KLASSEN_JE = { nw: KLASSEN_NW, bb: KLASSEN_BB, bw: KLASSEN_BW };
 // Je Ansicht gesetzt (laserAnsicht: info.klassen, info.boden, info.baumKlassen); ohne Angabe die der BVV
 let KLASSEN = KLASSEN_BVV;
 const klasseName = k => (KLASSEN[k] || [`Klasse ${k}`])[0];
@@ -532,6 +537,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
           <p class="pal-label">Ansicht als PDF</p>
           <p class="bb-sub">Das Bild, wie es gerade steht, auf A4 quer — alle KML-Punkte mit Nummer und eine Legende. Etwa als Festpunktübersicht für den Auftraggeber.</p>
           <div class="bb-actions knapp"><button type="button" class="lz-pdf-los" data-ik="laden">PDF erstellen</button></div>
+          <div class="prof-pdf lz-pdf-fertig" hidden><span>PDF fertig</span><button type="button" data-lzpdf="ansehen">Ansehen</button><button type="button" data-lzpdf="teilen">Teilen</button><button type="button" data-lzpdf="speichern">Speichern</button></div>
         </div>
       </section>
     </aside>
@@ -3240,14 +3246,11 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       const zz = n => String(n).padStart(2, '0'), j = new Date();
       const name = `Festpunktuebersicht_${j.getFullYear()}-${zz(j.getMonth() + 1)}-${zz(j.getDate())}.pdf`;
       const blob = new Blob([await dok.bytes()], { type: 'application/pdf' });
-      // Am Handy gleich in den Teilen-Dialog (01.12.2026 so gewünscht), sonst und wenn das scheitert als Download
+      /* Am Handy erst „PDF fertig: Ansehen | Teilen | Speichern“ (03.12.2026 gewünscht — bis dahin ging es
+       * gleich in den Teilen-Dialog, man sah das PDF nie), am Rechner als Download */
       const datei = new File([blob], name, { type: 'application/pdf' });
-      let geteilt = false;
-      if (!desktop.matches && navigator.canShare && navigator.canShare({ files: [datei] })) {
-        try { await navigator.share({ files: [datei], title: 'Festpunktübersicht' }); geteilt = true; }
-        catch (err) { geteilt = err && err.name === 'AbortError'; }   // abgebrochen: nichts weiter
-      }
-      if (!geteilt) speichern(name, blob);
+      if (!desktop.matches) pdfFertig = datei; else speichern(name, blob);
+      pdfFertigZeigen();
     } catch (err) {
       console.warn(err);
       hinweis('Das PDF ließ sich nicht erstellen.');
@@ -3257,6 +3260,17 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       knopf.textContent = 'PDF erstellen';
     }
   }
+  let pdfFertig = null;
+  function pdfFertigZeigen() { const z = $('.lz-pdf-fertig'); if (z) z.hidden = !pdfFertig; }
+  wurzel.querySelectorAll('[data-lzpdf]').forEach(b => b.addEventListener('click', () => {
+    const f = pdfFertig;
+    if (!f) return;
+    if (b.dataset.lzpdf === 'ansehen') { if (window.topovoAnsehen) window.topovoAnsehen(f); else window.open(URL.createObjectURL(f), '_blank'); return; }
+    if (b.dataset.lzpdf === 'speichern') { speichern(f.name, f); pdfFertig = null; pdfFertigZeigen(); return; }
+    if (navigator.canShare && navigator.canShare({ files: [f] })) {
+      navigator.share({ files: [f], title: 'Festpunktübersicht' }).then(() => { pdfFertig = null; pdfFertigZeigen(); }).catch(() => {});
+    } else { speichern(f.name, f); pdfFertig = null; pdfFertigZeigen(); }
+  }));
   if ($('.lz-pdf-los')) {
     if (typeof PdfDokument === 'undefined') $('.lz-pdf-teil').remove();
     else $('.lz-pdf-los').addEventListener('click', ansichtPdf);
@@ -4260,7 +4274,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
           if (gebaeude === 'punkte') regenGebQuelle = 'punkte';
           if (!laeuft) return false;
         }
-        const r = regenAnlegen({ renderer, d, seite: info.seite, gebaeude, boden: [...BODEN],
+        const r = regenAnlegen({ renderer, d, seite: info.seite, gebaeude, boden: [...BODEN], umriss: umrissLokal,
           lichtRichtung: material.uniforms.lichtRichtung, tiefeUniforms: { tiefe: edl.uniforms.tiefe, nah: edl.uniforms.nah, fern: edl.uniforms.fern, ortho: edl.uniforms.ortho } });
         if (r.fehler) { hinweis(r.fehler); return false; }
         regen = r;
