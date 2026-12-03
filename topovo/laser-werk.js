@@ -514,6 +514,66 @@ async function mitWiederholung(holen, wartenMelden) {
   }
 }
 
+/* Brandenburg (03.12.2026): je Kachel eine ZIP, darin zuerst das LAZ, deflate-gepackt (Methode 8,
+ * Größen im lokalen Kopf, kein Datendeskriptor). Gelesen wird nur dieser erste Eintrag — im Strom
+ * durch DecompressionStream, beendet nach csz Bytes (dahinter liegen XML, HTML und das Verzeichnis,
+ * die das Entpacken als „Müll nach dem Ende“ ablehnen würde). Gibt { leser, gesamt } wie r.body:
+ * gesamt ist die Größe des LAZ. Andere Adressen gehen unverändert durch. */
+async function lazStrom(r, url) {
+  if (!/\.zip(\?|$)/i.test(url)) {
+    // Gepackt unterwegs: Content-Length ist dann die gepackte Größe, nicht die der Datei
+    return { leser: r.body.getReader(), gesamt: r.headers.get('Content-Encoding') ? 0 : Number(r.headers.get('Content-Length')) || 0 };
+  }
+  const roh = r.body.getReader();
+  let puffer = new Uint8Array(0);
+  const mehr = async () => {
+    let stueck;
+    try { stueck = await roh.read(); } catch (err) { err.mittendrin = true; throw err; }
+    if (stueck.done) { const err = new TypeError('Laserkachel kam unvollständig an.'); err.mittendrin = true; throw err; }
+    const b = new Uint8Array(puffer.length + stueck.value.length);
+    b.set(puffer); b.set(stueck.value, puffer.length);
+    puffer = b;
+  };
+  while (puffer.length < 30) await mehr();
+  const d = new DataView(puffer.buffer);
+  if (d.getUint32(0, true) !== 0x04034b50) throw new Error('Laserkachel: keine ZIP-Datei.');
+  const flags = d.getUint16(6, true), methode = d.getUint16(8, true), csz = d.getUint32(18, true), usz = d.getUint32(22, true);
+  const kopf = 30 + d.getUint16(26, true) + d.getUint16(28, true);
+  if ((flags & 9) || !csz || (methode !== 8 && methode !== 0)) throw new Error('Laserkachel: ZIP in unbekanntem Aufbau.');
+  while (puffer.length < kopf) await mehr();
+  let rest = csz;
+  const erst = puffer.subarray(kopf, kopf + rest);
+  rest -= erst.length;
+  const quelle = new ReadableStream({
+    start(c) {
+      if (erst.length) c.enqueue(erst);
+      if (!rest) { c.close(); roh.cancel().catch(() => {}); }
+    },
+    async pull(c) {
+      const { done, value } = await roh.read();
+      if (done) { const err = new TypeError('Laserkachel kam unvollständig an.'); err.mittendrin = true; throw err; }
+      const teil = value.subarray(0, rest);
+      rest -= teil.length;
+      c.enqueue(teil);
+      if (!rest) { c.close(); roh.cancel().catch(() => {}); }
+    },
+    cancel(grund) { return roh.cancel(grund); }
+  });
+  const strom = methode === 8 ? quelle.pipeThrough(new DecompressionStream('deflate-raw')) : quelle;
+  return { leser: strom.getReader(), gesamt: usz };
+}
+
+/** Kopf einer Kachel; bei Kacheln mit Zonenziffer im Namen (Brandenburg, `33368_5808`) steht sie
+ *  danach auch im Rechtswert — so rechnet app.js (LASER_ZONE), die Datei selbst hat sie nicht. */
+function kopfFuer(kachel, b) {
+  const k = kopfLesen(b), ke = Number(kachel.split('_')[0]);
+  if (ke >= 10000) {
+    const v = Math.floor(ke / 1000) * 1e6;
+    k.versatz[0] += v; k.min[0] += v; k.max[0] += v;
+  }
+  return k;
+}
+
 async function herunterladen(LP, url, melden, behalten, vorratMax) {
   // Nie in den HTTP-Zwischenspeicher des Browsers: der läge auf dem Gerät
   const r = await fetch(url, { cache: 'no-store', signal: abbruch.signal });
@@ -521,9 +581,7 @@ async function herunterladen(LP, url, melden, behalten, vorratMax) {
   if (r.status === 429) throw new Error('Gerade wurden sehr viele Laserkacheln geladen — die Weiterleitung lässt erst in einer Weile wieder welche durch.');
   if (!r.ok) throw new Error(`Laserkachel: HTTP ${r.status}`);
   if (!r.body) throw new Error('Laserkachel: keine Daten');
-  // Gepackt unterwegs: Content-Length ist dann die gepackte Größe, nicht die der Datei
-  const gesamt = r.headers.get('Content-Encoding') ? 0 : Number(r.headers.get('Content-Length')) || 0;
-  const leser = r.body.getReader();
+  const { leser, gesamt } = await lazStrom(r, url);
   if (!gesamt) return ohneLaenge(LP, leser, melden, behalten, vorratMax);
   platzMachen(LP, gesamt, behalten, vorratMax);
   /* Gleich in den Speicher von laz-perf, ohne Umweg über einen zweiten Puffer
@@ -678,8 +736,7 @@ async function inDatei(url, h, melden) {
   if (r.status === 429) throw new Error('Gerade wurden sehr viele Laserkacheln geladen — die Weiterleitung lässt erst in einer Weile wieder welche durch.');
   if (!r.ok) throw new Error(`Laserkachel: HTTP ${r.status}`);
   if (!r.body) throw new Error('Laserkachel: keine Daten');
-  const gesamt = r.headers.get('Content-Encoding') ? 0 : Number(r.headers.get('Content-Length')) || 0;
-  const leser = r.body.getReader();
+  const { leser, gesamt } = await lazStrom(r, url);
   h.truncate(0);
   let o = 0, gemeldet = 0;
   for (;;) {
@@ -782,7 +839,7 @@ async function entpacktSpeichern({ kacheln }) {
     if (!v) { self.postMessage({ art: 'fehlt', kachel }); continue; }
     let e;
     try {
-      const kopf = kopfLesen(LP.HEAPU8.subarray(v.zeiger, v.zeiger + 375));
+      const kopf = kopfFuer(kachel, LP.HEAPU8.subarray(v.zeiger, v.zeiger + 375));
       e = await entpacken(LP, { kachel, ...v, kopf }, i, von);
     } finally { LP._free(v.zeiger); }
     const teil = await ordner.getFileHandle(`${kachel}.pts.teil`, { create: true });
@@ -869,7 +926,7 @@ async function kachelnHolen(LP, kacheln, vorratMax, leerErlaubt = false, jeKache
     let kopf;
     try {
       if (v.groesse < 375) throw new Error('Keine LAS-Datei');
-      kopf = kopfLesen(LP.HEAPU8.subarray(v.zeiger, v.zeiger + 375));
+      kopf = kopfFuer(kachel, LP.HEAPU8.subarray(v.zeiger, v.zeiger + 375));
     } catch (err) {
       LP._free(v.zeiger);
       vorratMelden();
@@ -1783,9 +1840,17 @@ function tmZurueck(e, nord, { a, f }, l0, k0, e0) {
   return [p * 180 / Math.PI, l0 + Math.atan2(Math.sinh(eta1), Math.cos(xi1)) * 180 / Math.PI];
 }
 
-/** UTM32 (ETRS89) mit Höhe h (DHHN2016) → DB_REF Gauß-Krüger im Streifen: [Rechts, Hoch]. */
+/** UTM (ETRS89) → Grad. Mit Zonenziffer vor dem Rechtswert (33 368 000, Brandenburg) in deren Zone,
+ *  sonst UTM32 — wie lzZurueck in app.js. */
+function utmZurueck(e, n) {
+  if (e < 1e7) return tmZurueck(e, n, ELL_GRS80, 9, 0.9996, 500000);
+  const z = Math.floor(e / 1e6);
+  return tmZurueck(e, n, ELL_GRS80, 6 * z - 183, 0.9996, z * 1e6 + 500000);
+}
+
+/** UTM (ETRS89) mit Höhe h (DHHN2016) → DB_REF Gauß-Krüger im Streifen: [Rechts, Hoch]. */
 function dbrefPunkt(e, n, h, streifen) {
-  const [lat, lon] = tmZurueck(e, n, ELL_GRS80, 9, 0.9996, 500000);
+  const [lat, lon] = utmZurueck(e, n);
   const [x, y, z] = ellXyz(lat, lon, h + GEOID, ELL_GRS80);
   const par = DBREF_HIN, sek = Math.PI / 180 / 3600, rx = par.rx * sek, ry = par.ry * sek, rz = par.rz * sek;
   const m = 1 + par.s * 1e-6;
@@ -1829,7 +1894,7 @@ function betaVersatz(g, lat, lon) {
 const DHDN_HIN = { tx: -598.1, ty: -73.7, tz: -418.2, rx: 0.202, ry: 0.045, rz: -2.455, s: -6.7 };
 /** UTM32 (ETRS89) → DHDN Gauß-Krüger im Streifen: [Rechts, Hoch]. */
 function dhdnPunkt(e, n, h, streifen) {
-  const [lat, lon] = tmZurueck(e, n, ELL_GRS80, 9, 0.9996, 500000);
+  const [lat, lon] = utmZurueck(e, n);
   let pb = lat, lb = lon, ok = !!betaGitter;
   for (let i = 0; ok && i < 4; i++) {
     const v = betaVersatz(betaGitter, pb, lb);
@@ -1844,9 +1909,12 @@ function dhdnPunkt(e, n, h, streifen) {
   return tmHin(pb, lb, ELL_BESSEL, 3 * streifen, 1, streifen * 1e6 + 500000);
 }
 
-/** Ziel des Exports: 'utm', 3 / 4 (DB_REF GK) oder 'd3' / 'd4' (DHDN GK über BeTA2007). */
+/** Ziel des Exports: 'utm', 'utm33' (Brandenburg: Rechtswert ohne Zonenziffer), 3 / 4 / 5 (DB_REF GK)
+ *  oder 'd3' / 'd4' / 'd5' (DHDN GK über BeTA2007). */
 function zielPunkt(e, n, h, ziel) {
-  return typeof ziel === 'number' ? dbrefPunkt(e, n, h, ziel) : dhdnPunkt(e, n, h, ziel === 'd3' ? 3 : 4);
+  if (typeof ziel === 'number') return dbrefPunkt(e, n, h, ziel);
+  if (ziel.startsWith('utm')) return [e - Number(ziel.slice(3)) * 1e6, n];
+  return dhdnPunkt(e, n, h, Number(ziel.slice(1)));
 }
 
 /* Streng gerechnet rund 1 µs je Punkt — bei 30 Mio. Punkten eine halbe Minute.
@@ -1927,11 +1995,15 @@ const WKT_DBREF = 'GEOGCS["DB_REF",DATUM["Deutsche_Bahn_Reference_System",SPHERO
 const WKT_DHDN = 'GEOGCS["DHDN",DATUM["Deutsches_Hauptdreiecksnetz",SPHEROID["Bessel 1841",6377397.155,299.1528128,AUTHORITY["EPSG","7004"]],TOWGS84[598.1,73.7,418.2,0.202,0.045,-2.455,6.7],AUTHORITY["EPSG","6314"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4314"]]';
 const LAS_CRS = {
   utm: { epsg: 25832, wkt: 'PROJCS["ETRS89 / UTM zone 32N",GEOGCS["ETRS89",DATUM["European_Terrestrial_Reference_System_1989",SPHEROID["GRS 1980",6378137,298.257222101,AUTHORITY["EPSG","7019"]],TOWGS84[0,0,0,0,0,0,0],AUTHORITY["EPSG","6258"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4258"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","25832"]]' },
+  utm33: { epsg: 25833, wkt: 'PROJCS["ETRS89 / UTM zone 33N",GEOGCS["ETRS89",DATUM["European_Terrestrial_Reference_System_1989",SPHEROID["GRS 1980",6378137,298.257222101,AUTHORITY["EPSG","7019"]],TOWGS84[0,0,0,0,0,0,0],AUTHORITY["EPSG","6258"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4258"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",15],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","25833"]]' },
   3: { epsg: 5683, wkt: `PROJCS["DB_REF / 3-degree Gauss-Kruger zone 3 (E-N)",${WKT_DBREF},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],PARAMETER["scale_factor",1],PARAMETER["false_easting",3500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5683"]]` },
   4: { epsg: 5684, wkt: `PROJCS["DB_REF / 3-degree Gauss-Kruger zone 4 (E-N)",${WKT_DBREF},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",12],PARAMETER["scale_factor",1],PARAMETER["false_easting",4500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5684"]]` },
+  // Brandenburg liegt in GK4 und GK5 (15° O)
+  5: { epsg: 5685, wkt: `PROJCS["DB_REF / 3-degree Gauss-Kruger zone 5 (E-N)",${WKT_DBREF},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",15],PARAMETER["scale_factor",1],PARAMETER["false_easting",5500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5685"]]` },
   // DHDN in der Reihenfolge Rechts, Hoch wie DB_REF (EPSG:5677/5678 statt 31467/31468)
   d3: { epsg: 5677, wkt: `PROJCS["DHDN / 3-degree Gauss-Kruger zone 3 (E-N)",${WKT_DHDN},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],PARAMETER["scale_factor",1],PARAMETER["false_easting",3500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5677"]]` },
-  d4: { epsg: 5678, wkt: `PROJCS["DHDN / 3-degree Gauss-Kruger zone 4 (E-N)",${WKT_DHDN},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",12],PARAMETER["scale_factor",1],PARAMETER["false_easting",4500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5678"]]` }
+  d4: { epsg: 5678, wkt: `PROJCS["DHDN / 3-degree Gauss-Kruger zone 4 (E-N)",${WKT_DHDN},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",12],PARAMETER["scale_factor",1],PARAMETER["false_easting",4500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5678"]]` },
+  d5: { epsg: 5679, wkt: `PROJCS["DHDN / 3-degree Gauss-Kruger zone 5 (E-N)",${WKT_DHDN},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",15],PARAMETER["scale_factor",1],PARAMETER["false_easting",5500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5679"]]` }
 };
 
 /** Kopf und VLR einer LAS-Datei (1.2 mit GeoKeys, 1.4 mit WKT). */
@@ -2110,7 +2182,9 @@ async function lasBauen(LP, da, b, { nurBoden, getrennt, ziel, farbeFuer, maske 
   const format = neu ? (mitRgb ? 7 : 6) : (mitRgb ? 3 : 1), L = LAS_LAENGE[format];
   let z0 = Infinity, z1 = -Infinity;
   for (const { kopf } of da) { z0 = Math.min(z0, kopf.min[2]); z1 = Math.max(z1, kopf.max[2]); }
-  const umrechnen = ziel === 'utm' ? null : dbrefFlaeche(b.e0, b.n0, b.e1, b.n1, z0, z1, ziel);
+  const umrechnen = ziel === 'utm' ? null : String(ziel).startsWith('utm')
+    ? (e, n, h, aus) => { [aus[0], aus[1]] = zielPunkt(e, n, h, ziel); return aus; }
+    : dbrefFlaeche(b.e0, b.n0, b.e1, b.n1, z0, z1, ziel);
   const xy = [0, 0];
   const mitte = umrechnen ? umrechnen((b.e0 + b.e1) / 2, (b.n0 + b.n1) / 2, (z0 + z1) / 2, [0, 0]) : [(b.e0 + b.e1) / 2, (b.n0 + b.n1) / 2];
   const skala = da[0].kopf.skala.slice();
@@ -2236,13 +2310,15 @@ function dxfBauen({ ecken, wand }, ziel) {
 async function exportieren({ kacheln, bereich, umriss, einzeln, nurBoden, getrennt, ziel, luftbild, farbe = !!luftbild, bildDazu = false, gebaeude, name, zusatz, vorratMax }) {
   if (!lazPerf) lazPerf = await Copc.Las.PointData.createLazPerf({ locateFile: f => 'vendor/copc/' + f });
   const LP = lazPerf;
-  if (ziel === 'd3' || ziel === 'd4') await betaLaden();
+  if (typeof ziel === 'string' && ziel[0] === 'd') await betaLaden();
   const { da, fehlen } = await kachelnHolen(LP, kacheln, vorratMax);
   const datei = (n, blob, punkte) => senden({ art: 'datei', name: n, blob, punkte });
   // Ganze Kacheln: der Bereich um alle herum — jede liefert ohnehin nur ihre eigenen Punkte
   const flaechen = da.map(k => { const [e, n] = k.kachel.split('_').map(Number); return [e * 1000, n * 1000]; });
   const b = einzeln ? { e0: Math.min(...flaechen.map(f => f[0])), n0: Math.min(...flaechen.map(f => f[1])),
     e1: Math.max(...flaechen.map(f => f[0])) + 1000, n1: Math.max(...flaechen.map(f => f[1])) + 1000 } : bereich;
+  // Brandenburg (Rechtswert mit Zonenziffer): „UTM“ heißt dort UTM 33, ohne Ziffer hinaus (zielPunkt)
+  if (ziel === 'utm' && b.e0 >= 1e7) ziel = 'utm' + Math.floor(b.e0 / 1e6);
   // Ausschnitt einer Freihand-Auswahl: nur, was im Umriss liegt
   const maske = !einzeln && umriss && umriss.length > 2 ? umrissMaske(umriss, b) : null;
   // Luftbild als Datei: je Kachel bzw. einmal für den Ausschnitt, gleich nach dem Holen
@@ -2256,8 +2332,8 @@ async function exportieren({ kacheln, bereich, umriss, einzeln, nurBoden, getren
     senden({ art: 'luftbild', nr: t, von: da.length });
     return luftbildHolen(einzeln ? luftbild[da[t].kachel] : luftbild);
   };
-  if (einzeln && ziel === 'utm' && !farbe && !nurBoden && !getrennt) {
-    // Unverändert: das LAZ der BVV je Kachel, so wie es im Vorrat liegt
+  if (einzeln && String(ziel).startsWith('utm') && !farbe && !nurBoden && !getrennt) {
+    // Unverändert: das LAZ des Landes je Kachel, so wie es im Vorrat liegt (Brandenburg: aus der ZIP entpackt)
     for (const k of da) datei(`${k.kachel}.laz`, new Blob([LP.HEAPU8.subarray(k.zeiger, k.zeiger + k.groesse)], { type: 'application/octet-stream' }), k.kopf.anzahl);
   } else {
     let bild = null;

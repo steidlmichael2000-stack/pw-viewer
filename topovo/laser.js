@@ -39,7 +39,17 @@ const KLASSEN_NW = {
   24: ['Keller', '#8c6d4f'],
   26: ['Boden, aufgefüllt', '#d8ad7c']
 };
-const KLASSEN_JE = { nw: KLASSEN_NW };
+/* Brandenburg (LGB, info.klassen 'bb'): eine Klassentabelle veröffentlicht die LGB nicht — ausgezählt an
+ * 33368_5808 (03.12.2026): 0 nur erste Echos bei Mehrfachechos, im Mittel 12 m über Boden (Kronen),
+ * 1 niedrig (0,5–3 m), 2 Boden, 20 letzte Echos über Boden (Dächer, Stämme). Namen deshalb nach dem,
+ * was drin ist, nicht nach einer Norm. */
+const KLASSEN_BB = {
+  0: ['Erstes Echo, Bewuchs', '#4fb35a'],
+  1: ['Niedrige Objekte', '#9bc46a'],
+  2: ['Boden', '#b9824d'],
+  20: ['Letztes Echo, nicht Boden', '#d9d4c7']
+};
+const KLASSEN_JE = { nw: KLASSEN_NW, bb: KLASSEN_BB };
 // Je Ansicht gesetzt (laserAnsicht: info.klassen, info.boden, info.baumKlassen); ohne Angabe die der BVV
 let KLASSEN = KLASSEN_BVV;
 const klasseName = k => (KLASSEN[k] || [`Klasse ${k}`])[0];
@@ -499,15 +509,16 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         </div>
         <p class="pal-label">Koordinaten</p>
         <div class="seg seg-paar" role="group" aria-label="Koordinaten">
-          <button type="button" class="seg-btn is-on" data-ex-system="utm">UTM32</button>
+          <button type="button" class="seg-btn is-on" data-ex-system="utm">${info.utmName || 'UTM32'}</button>
           <button type="button" class="seg-btn" data-ex-system="dbref">DB_REF</button>
           <button type="button" class="seg-btn" data-ex-system="dhdn" title="DHDN über das BeTA2007-Gitter der AdV — für alte Gauß-Krüger-Pläne">DHDN</button>
         </div>
         <div class="seg seg-paar lz-ex-streifen" role="group" aria-label="Gauß-Krüger-Streifen" hidden>
           <button type="button" class="seg-btn" data-ex-streifen="3">GK3 (9° O)</button>
           <button type="button" class="seg-btn" data-ex-streifen="4">GK4 (12° O)</button>
+          <button type="button" class="seg-btn" data-ex-streifen="5">GK5 (15° O)</button>
         </div>
-        <p class="pal-label">Gebäude</p>
+        <p class="pal-label lz-ex-geb-titel">Gebäude</p>
         <button type="button" class="seg-btn lz-klasse lz-ex-geb" aria-pressed="false">
           <span class="lz-feld" style="background:#e4e7ec"></span><span class="lz-name">LoD2 als DXF dazu</span><small>aus</small></button>
         <p class="pal-label">Luftbild</p>
@@ -653,23 +664,23 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         </div>
       </details>
       <details class="sheet-sec lz-aufl-titel" data-abschnitt="boden">
-        <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l9 4.5-9 4.5L3 8zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5"/></svg><h2>Auf dem Boden</h2></summary>
+        <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l9 4.5-9 4.5L3 8zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5"/></svg><h2>Infrastruktur und Kataster</h2></summary>
         <div class="lz-klassen lz-aufl">
           <button type="button" class="seg-btn lz-klasse lz-achsen" aria-pressed="false">
-            <span class="lz-feld" style="background:${ACHS_FARBE}"></span><span class="lz-name">Streckenachsen</span><small></small></button>
+            <span class="lz-feld lz-ik" data-ik="gleis" style="background:${ACHS_FARBE}"></span><span class="lz-name">Strecken&shy;achsen</span><small></small></button>
           <button type="button" class="seg-btn lz-klasse lz-strassen" aria-pressed="false">
-            <span class="lz-feld" style="background:${STR_FARBEN[0]}"></span><span class="lz-name">Straßen</span><small>aus</small></button>
+            <span class="lz-feld lz-ik" data-ik="strasse" style="background:${STR_FARBEN[0]}"></span><span class="lz-name">Straßen</span><small>aus</small></button>
           <label class="slider-row lz-str-breite" hidden>Breite
             <input type="range" class="lz-str-breite-regler" min="0" max="10" step="0.5" value="0">
             <span class="slider-val lz-str-breite-wert">Linie</span>
           </label>
           <button type="button" class="seg-btn lz-klasse lz-kataster" aria-pressed="false" title="Lange drücken oder Rechtsklick: Farbe">
-            <span class="lz-feld" style="background:#ffd60a"></span><span class="lz-name">Kataster<svg class="ifg-wahl-zeichen" viewBox="0 0 10 9" aria-hidden="true"><path d="M0 1.5h10M0 4.5h10M0 7.5h10"/></svg></span><small>aus</small></button>
+            <span class="lz-feld lz-ik" data-ik="polygon" style="background:#ffd60a"></span><span class="lz-name">Kataster<svg class="ifg-wahl-zeichen" viewBox="0 0 10 9" aria-hidden="true"><path d="M0 1.5h10M0 4.5h10M0 7.5h10"/></svg></span><small>aus</small></button>
           <div class="lz-wahl lz-kat-wahl" hidden></div>
           <button type="button" class="seg-btn lz-klasse lz-gipfel" aria-pressed="false" hidden>
-            <span class="lz-feld" style="background:#ffffff"></span><span class="lz-name">Gipfel</span><small></small></button>
+            <span class="lz-feld lz-ik" data-ik="gipfel" style="background:#ffffff"></span><span class="lz-name">Gipfel</span><small></small></button>
           <button type="button" class="seg-btn lz-klasse lz-kml" aria-pressed="false" hidden title="Lange drücken oder Rechtsklick: Symbol, Farbe, Namen">
-            <span class="lz-feld" style="background:#ffffff"></span><span class="lz-name">KML/GPX<svg class="ifg-wahl-zeichen" viewBox="0 0 10 9" aria-hidden="true"><path d="M0 1.5h10M0 4.5h10M0 7.5h10"/></svg></span><small></small></button>
+            <span class="lz-feld lz-ik" data-ik="pin" style="background:#ffffff"></span><span class="lz-name">KML/GPX<svg class="ifg-wahl-zeichen" viewBox="0 0 10 9" aria-hidden="true"><path d="M0 1.5h10M0 4.5h10M0 7.5h10"/></svg></span><small></small></button>
           <div class="lz-wahl lz-kml-wahl" hidden></div>
           <label class="slider-row lz-str-breite lz-kml-breite" hidden>Breite
             <input type="range" class="lz-kml-breite-regler" min="0" max="10" step="0.5" value="0">
@@ -750,16 +761,17 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   // Drohnenwolken ohne Klassen (alles Klasse 0): Farbe statt einer einzigen Klassenfarbe
   if (d.rgb && d.klassen.length < 2) weg('[data-faerbung="klasse"], .lz-klassen-titel');
   if (!info.luftbild) weg('[data-faerbung="luftbild"]');
-  if (!info.gebaeude) weg('.lz-geb, .lz-geb-dach');
+  // Ohne LoD2 (Brandenburg) auch nicht im Export anbieten
+  if (!info.gebaeude) weg('.lz-geb, .lz-geb-dach, .lz-ex-geb, .lz-ex-geb-titel');
   if (!info.luftbild) weg('[data-dach="luftbild"]');
   if (!info.achsen) weg('.lz-achsen');
   if (!info.strassen) weg('.lz-strassen');
-  if (!info.kataster) weg('.lz-kataster');
+  if (!info.kataster && !info.flurstuecke) weg('.lz-kataster');
   if (!d.klassen.some(([k]) => BAUM_KLASSEN.has(k)) || !d.klassen.some(([k]) => BODEN.has(k))) weg('.lz-baeume');
   if (!info.gebaeude && $('.lz-baeume').hidden) weg('.lz-geb-titel');
   // Sockel braucht Boden (Drohnenwolken ohne Klassen: keiner)
   if (!d.klassen.some(([k]) => BODEN.has(k))) weg('.lz-sockel');
-  if (!info.gebaeude && !info.achsen && !info.kml && !info.strassen && !info.gipfel && !info.kataster) weg('.lz-aufl-titel');
+  if (!info.gebaeude && !info.achsen && !info.kml && !info.strassen && !info.gipfel && !info.kataster && !info.flurstuecke) weg('.lz-aufl-titel');
   if (!info.exportieren) weg('[data-lz="export"], [data-bereich="export"]');
   if (!info.utm) weg('.lz-ort');
   if (!info.kostra) weg('.lz-regen-kostra-teil');
@@ -1139,7 +1151,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   const fuss = $('.lz-fuss');
   const quellenNeu = () => {
     const was = [info.datenName || 'Laserdaten', luftbild && 'Luftbild', geb && 'Gebäude LoD2',
-      baeume && baeume.amtlich && baeume.gruppe.visible && 'Bäume', kataster && kataster.gruppe.visible && 'Parzellarkarte'].filter(Boolean);
+      baeume && baeume.amtlich && baeume.gruppe.visible && 'Bäume', kataster && kataster.gruppe.visible && (kataster.vektor ? 'Flurstücke' : 'Parzellarkarte')].filter(Boolean);
     const mitAchsen = achsen && achsen.anzahl, mitStr = strassen && strassen.gruppe.visible;
     const mitGipfel = (gipfelAufl && gipfelAufl.gruppe.visible) || zielIstGipfel;
     const osm = [mitStr && 'Straßen', mitGipfel && 'Gipfel'].filter(Boolean);
@@ -2060,7 +2072,10 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     let lauf = [];
     const ab = () => { if (lauf.length > 1) stuecke.push(...ausgleichen(fahrbahn ? aufFahrbahn(lauf) : lauf, steig, luecke, bruecke)); lauf = []; };
     const setzen = (x, y) => {
-      if (Math.abs(x) > halb || Math.abs(y) > halb) { ab(); return; }
+      /* Am Umriss der Auswahl (Kreis, Polygon, Rechteck) enden, nicht erst am Quadrat drumherum: dort
+       * füllt das Bodenraster noch ein Stück weiter, Achsen, Straßen und Flurstücke liefen über den Rand
+       * der Punkte hinaus (03.12.2026 bemerkt) */
+      if (Math.abs(x) > halb || Math.abs(y) > halb || (umrissLokal && !imUmriss(x, y))) { ab(); return; }
       const b = bodenHoehe(x, y);
       lauf.push({ x, y, z: b ? b.z : NaN, frei: !b || b.interpoliert });
     };
@@ -2363,25 +2378,127 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     katFarbe = f;
     katKnopf.querySelector('.lz-feld').style.background = f;
     if (kataster) { material.uniforms.katFarbe.value.set(f); neu = true; }
+    katLinMat.color.set(f);
+    katLinMatV.uniforms.farbe.value = shaderFarbe(f);
+    wurzel.style.setProperty('--kat-farbe', f);
     if (info.katasterFarbeSetzen) info.katasterFarbeSetzen(f);
     katWahlBauen();
-    if (!kataster) { if (!katLaedt) katasterLaden(); }
+    if (!kataster) { if (!katLaedt) katLaden(); }
     else if (!kataster.gruppe.visible) katZeigen(true);
   }
   function katWahlBauen() {
     katWahl.innerHTML = `<div class="kml-wahl">${(info.katasterFarben || []).map(c =>
       `<button type="button" class="kml-farbe${c.wert === katFarbe ? ' is-on' : ''}" data-katfarbe="${c.wert}"
-        style="background:${c.wert}" aria-label="${c.name}" title="${c.name}"></button>`).join('')}</div>`;
+        style="background:${c.wert}" aria-label="${c.name}" title="${c.name}"></button>`).join('')}</div>` +
+      // Nur bei echten Linien (NRW, Brandenburg) — die Parzellarkarte färbt die Punkte selbst
+      // Ein Schalter wie die Auflagen (03.12.2026 gewünscht, vorher zwei Knöpfe Zeigen | Verdecken)
+      (info.flurstuecke ? `<button type="button" class="seg-btn lz-klasse lz-kat-verd${katVerdeckt ? ' is-on' : ''}" data-ik="auge-zu"
+        aria-pressed="${katVerdeckt}" title="Grenzen unter Bäumen und Dächern ausblenden"><span class="lz-name">Verdecken</span><small>${katVerdeckt ? 'an' : 'aus'}</small></button>` : '');
     katWahl.querySelectorAll('[data-katfarbe]').forEach(b => b.addEventListener('click', () => katFarbeSetzen(b.dataset.katfarbe)));
+    const verd = katWahl.querySelector('.lz-kat-verd');
+    if (verd) verd.addEventListener('click', () => katVerdecktSetzen(!katVerdeckt));
   }
   if (katKnopf && info.katasterFarben) {
     katKnopf.querySelector('.lz-feld').style.background = katFarbe;
     langDruck(katKnopf, () => { const auf = katWahl.hidden; wahlenZu(); katWahl.hidden = !auf; if (auf) katWahlBauen(); });
   } else if (katKnopf) katKnopf.querySelector('.ifg-wahl-zeichen').remove();
   function katZeigen(an) {
-    auflZeigen(kataster, katKnopf, an, 'an');
-    material.uniforms.katAn.value = an ? 1 : 0;
+    auflZeigen(kataster, katKnopf, an, kataster && kataster.vektor ? `${kataster.anzahl.toLocaleString('de-DE')}` : 'an');
+    if (!kataster || !kataster.vektor) material.uniforms.katAn.value = an ? 1 : 0;
     neu = true;
+  }
+
+  /* Flurstücke als Linien (03.12.2026 gewünscht: „echte Linien, auf Geländehöhe gerechnet“), wo das Land
+   * sie als Geometrie gibt (info.flurstuecke: NRW, Brandenburg). Jede Grenze einmal — beide Nachbarn
+   * tragen sie —, alle 1 m auf den Laserboden gelegt wie Achsen und Straßen, ohne Tiefentest; die Nummer
+   * (Zähler/Nenner) im Flurstück, nur nah und nie übereinander wie die KML-Namen (katNamenSetzen).
+   * Bayern gibt nur die Parzellarkarte als Bild: dort färbt sie die Punkte wie bisher (katasterLaden). */
+  const katLinMat = new THREE.LineBasicMaterial({ color: katFarbe, depthTest: false, transparent: true, opacity: 0.95 });
+  /* Verdecken (03.12.2026 gewünscht, einstellbar): wie die Höhenlinien gegen die Tiefe der Punkte (GEB_FS,
+   * 0,3 m Spielraum) — auf dem Boden sichtbar, unter Kronen und Dächern weg. Vorgabe „Zeigen“ wie bisher. */
+  const katLinMatV = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, transparent: true, depthTest: false,
+    uniforms: { ...gebUniforms(), kante: { value: 1 }, deckung: { value: 0.95 }, farbe: { value: shaderFarbe(katFarbe) } } });
+  let katVerdeckt = !!gemerkt.katVerdeckt;
+  function katVerdecktSetzen(an) {
+    katVerdeckt = an;
+    if (kataster && kataster.vektor) kataster.gruppe.children[0].material = an ? katLinMatV : katLinMat;
+    katWahlBauen();
+    neu = true;
+  }
+  wurzel.style.setProperty('--kat-farbe', katFarbe);
+  const KAT_NAMEN_MAX = 4000, KAT_NAH_MPX = 0.4;
+  const katLaden = () => (info.flurstuecke ? flurstueckeLaden() : katasterLaden());
+  async function flurstueckeLaden() {
+    katLaedt = true;
+    katKnopf.classList.add('laedt');
+    katKnopf.querySelector('small').textContent = 'lädt …';
+    let liste = null;
+    try { liste = await info.flurstuecke(d.mitte[0] - halb, d.mitte[1] - halb, d.mitte[0] + halb, d.mitte[1] + halb); }
+    catch (err) { console.warn(err); }
+    katLaedt = false;
+    if (!laeuft) return;
+    katKnopf.classList.remove('laedt');
+    if (!liste) { katKnopf.querySelector('small').textContent = 'aus'; hinweis('Das Kataster ließ sich nicht laden.'); return; }
+    const gesehen = new Set(), pos = [], schilder = [];
+    const punkt = p => `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)}`;
+    for (const f of liste) {
+      for (const ring of f.ringe) {
+        for (let i = 1; i < ring.length; i++) {
+          const ka = punkt(ring[i - 1]), kb = punkt(ring[i]);
+          if (ka === kb) continue;
+          const k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+          if (gesehen.has(k)) continue;
+          gesehen.add(k);
+          for (const st of aufBoden([ring[i - 1], ring[i]])) {
+            for (let j = 1; j < st.length; j++) pos.push(st[j - 1].x, st[j - 1].y, st[j - 1].z, st[j].x, st[j].y, st[j].z);
+          }
+        }
+      }
+      if (f.nr && f.mitte && schilder.length < KAT_NAMEN_MAX) {
+        const x = f.mitte[0] - d.mitte[0], y = f.mitte[1] - d.mitte[1];
+        const b = imGebiet(x, y) ? bodenHoehe(x, y) : null;
+        if (b) {
+          const sch = schild(new THREE.Vector3(x, y, b.z), esc(f.nr), 'kat', 'mitte');
+          if (f.lage || f.flaeche) sch.el.title = [f.lage, f.flaeche && `${f.flaeche.toLocaleString('de-DE')} m²`].filter(Boolean).join(' · ');
+          schilder.push(sch);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const linien = new THREE.LineSegments(geo, katVerdeckt ? katLinMatV : katLinMat);
+    linien.renderOrder = 5;
+    const gruppe = new THREE.Group();
+    gruppe.add(linien);
+    auflSzene.add(gruppe);
+    kataster = { gruppe, schilder, vektor: true, anzahl: liste.length };
+    katZeigen(true);
+    quellenNeu();
+    if (!pos.length) hinweis(liste.length ? 'Unter den Flurstücksgrenzen liegen hier keine Bodenpunkte.' : 'Im Ausschnitt liegt kein Flurstück.');
+  }
+  /** Flurstücksnummern: nur nah (ein Bildpunkt höchstens KAT_NAH_MPX Meter), nie übereinander und nicht über
+   *  dem, was schon steht (frei: Straßennamen, Gipfel, KML …). Größe einmal gemessen wie bei den KML-Namen. */
+  function katNamenSetzen(r, gelTiefe, frei) {
+    const ortho = kamera === orthoKamera;
+    const mProPxOrtho = ortho ? (orthoKamera.top - orthoKamera.bottom) / orthoKamera.zoom / r.height : 0;
+    const tanH = ortho ? 0 : 2 * Math.tan(kamera.fov * Math.PI / 360) / r.height;
+    for (const sch of kataster.schilder) {
+      sch.el.hidden = true;
+      v.copy(sch.p);
+      v.z *= ueber;
+      if ((ortho ? mProPxOrtho : kamera.position.distanceTo(v) * tanH) > KAT_NAH_MPX) continue;
+      v.project(kamera);
+      if (!(v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1)) continue;
+      if (box.an && !boxZeigt(sch.p.x, sch.p.y, sch.p.z)) continue;
+      if (gelTiefe && hinterHang(sch.p)) continue;
+      if (!sch.w) { sch.el.hidden = false; sch.w = sch.el.offsetWidth; sch.h = sch.el.offsetHeight; sch.el.hidden = true; }
+      const x = (v.x + 1) / 2 * r.width, y = (1 - v.y) / 2 * r.height;
+      const k = { left: x - sch.w / 2 - 2, right: x + sch.w / 2 + 2, top: y - sch.h / 2 - 1, bottom: y + sch.h / 2 + 1 };
+      if (frei.some(g => k.left < g.right && k.right > g.left && k.top < g.bottom && k.bottom > g.top)) continue;
+      frei.push(k);
+      sch.el.hidden = false;
+      sch.el.style.transform = `translate(${x}px, ${y}px) ${sch.lage}`;
+    }
   }
   async function katasterLaden() {
     katLaedt = true;
@@ -2442,7 +2559,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   }
   if (katKnopf) katKnopf.addEventListener('click', () => {
     if (katLaedt) return;
-    if (!kataster) { katasterLaden(); return; }
+    if (!kataster) { katLaden(); return; }
     katZeigen(!kataster.gruppe.visible);
     quellenNeu();
   });
@@ -2728,11 +2845,15 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   // boden: 0 alle, 1 nur Boden, 2 Boden und Rest getrennt (zwei LAS)
   const ex = { umfang: 'ausschnitt', boden: info.nurBoden ? 1 : 0, farbe: false, system: 'utm', streifen: '4', geb: false, bild: false, laeuft: false };
   {
-    // Vorwahl des Streifens nach der Lage: Grenze bei 10,5° O, grob aus dem UTM-Rechtswert
+    // Vorwahl des Streifens nach der Lage: Grenzen bei 10,5° und 13,5° O, grob aus dem UTM-Rechtswert
+    // (in Brandenburg mit Zonenziffer davor, Zone 33 um 15° O — siehe LASER_ZONE in app.js)
+    const zone = d.mitte[0] >= 1e7 ? Math.floor(d.mitte[0] / 1e6) : 32;
     const breite = d.mitte[1] / 111132 * Math.PI / 180;
-    const laenge = 9 + (d.mitte[0] - 500000) / (111320 * Math.cos(breite));
-    ex.vorschlag = laenge < 10.5 ? '3' : '4';
+    const laenge = 6 * zone - 183 + (d.mitte[0] - (zone === 32 ? 0 : zone * 1e6) - 500000) / (111320 * Math.cos(breite));
+    ex.vorschlag = laenge < 10.5 ? '3' : laenge < 13.5 ? '4' : '5';
     ex.streifen = ex.vorschlag;
+    // Nur die Streifen der Gegend: GK5 gibt es erst östlich von 13,5°, GK3 nicht in Zone 33
+    ex.streifenDa = zone === 32 ? ['3', '4'] : ['4', '5'];
   }
   const exSek = $('[data-bereich="export"]');
   const exKacheln = d.kacheln || [];
@@ -2796,6 +2917,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   exSek.querySelectorAll('[data-ex-farbe]').forEach(b => b.addEventListener('click', () => { ex.farbe = b.dataset.exFarbe === '1'; exWahlZeigen(); }));
   exSek.querySelectorAll('[data-ex-system]').forEach(b => b.addEventListener('click', () => { ex.system = b.dataset.exSystem; exWahlZeigen(); }));
   exSek.querySelectorAll('[data-ex-streifen]').forEach(b => b.addEventListener('click', () => { ex.streifen = b.dataset.exStreifen; exWahlZeigen(); }));
+  exSek.querySelectorAll('[data-ex-streifen]').forEach(b => { b.hidden = !ex.streifenDa.includes(b.dataset.exStreifen); });
   $('.lz-ex-geb').addEventListener('click', () => { ex.geb = !ex.geb; exWahlZeigen(); });
   $('.lz-ex-bild').addEventListener('click', () => { ex.bild = !ex.bild; exWahlZeigen(); });
   // GK-Knöpfe: der zur Lage passende Streifen zuerst genannt ist nicht nötig, aber angedeutet
@@ -2842,8 +2964,10 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     exStand('Vorbereiten …', null);
     const einzeln = ex.umfang === 'kacheln', ziel = ex.system === 'utm' ? 'utm' : ex.system === 'dbref' ? Number(ex.streifen) : 'd' + ex.streifen;
     const b = info.bereich;
-    const name = einzeln ? `laser_${info.kacheln.map(k => k.kachel).join('_')}` : `laser_${Math.round(b.e0)}_${Math.round(b.n0)}_${Math.round(b.e1 - b.e0)}m`;
-    const zusatz = (ziel === 'utm' ? '_utm32' : `_${ex.system}_gk${ex.streifen}`) + (ex.farbe ? '_rgb' : '') + (ex.boden === 1 ? '_boden' : '');
+    // Rechtswert im Namen ohne Zonenziffer (Brandenburg rechnet mit 33 davor, siehe LASER_ZONE in app.js)
+    const zv = b.e0 >= 1e7 ? Math.floor(b.e0 / 1e6) * 1e6 : 0;
+    const name = einzeln ? `laser_${info.kacheln.map(k => k.kachel).join('_')}` : `laser_${Math.round(b.e0 - zv)}_${Math.round(b.n0)}_${Math.round(b.e1 - b.e0)}m`;
+    const zusatz = (ziel === 'utm' ? `_${(info.utmName || 'UTM32').toLowerCase()}` : `_${ex.system}_gk${ex.streifen}`) + (ex.farbe ? '_rgb' : '') + (ex.boden === 1 ? '_boden' : '');
     let luftbild = null;
     if (ex.farbe || ex.bild) luftbild = einzeln ? Object.fromEntries(info.kacheln.map(k => { const f = kachelFlaeche(k.kachel); return [k.kachel, luftbildTeile(f.e0, f.n0, f.e1, f.n1)]; }))
       : luftbildTeile(b.e0, b.n0, b.e1, b.n1);
@@ -4510,9 +4634,10 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       }
     }
     const mitOrt = ortSchild && ortGruppe.visible ? [{ schilder: [ortSchild] }] : [];
-    const aufl = [achsen, strassen, kmlAufl, gipfelAufl, zielAufl, linienAufl].filter(a => a && a.gruppe.visible);
+    const katVektor = kataster && kataster.vektor ? kataster : null;
+    const aufl = [achsen, strassen, kmlAufl, gipfelAufl, zielAufl, linienAufl, katVektor].filter(a => a && a.gruppe.visible);
     const auflSet = new Set(aufl);
-    for (const m of [...aufl.filter(a => a !== strassen && a !== kmlAufl), regenAufl, ...messungen, ...(offen ? [offen] : []), ...mitOrt]) {
+    for (const m of [...aufl.filter(a => a !== strassen && a !== kmlAufl && a !== katVektor), regenAufl, ...messungen, ...(offen ? [offen] : []), ...mitOrt]) {
       // Schilder der Auflagen schneidet die Limitbox mit, Messungen nicht
       const geschnitten = box.an && auflSet.has(m);
       for (const sch of m.schilder) {
@@ -4533,7 +4658,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     const strFrei = [];
     if (strassen && auflSet.has(strassen)) {
       for (const m of [...aufl, regenAufl, ...messungen, ...(offen ? [offen] : []), ...mitOrt]) {
-        if (m === strassen || m === linienAufl) continue;
+        if (m === strassen || m === linienAufl || m === katVektor) continue;
         for (const sch of m.schilder) {
           if (sch.el.hidden) continue;
           const k = sch.el.getBoundingClientRect();
@@ -4541,6 +4666,20 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         }
       }
       strNamenSetzen(r, strFrei, gelTiefe);
+    }
+    // Flurstücksnummern zuletzt unter den Namen: Straßen, Gipfel, KML gehen vor
+    if (katVektor && auflSet.has(katVektor)) {
+      if (!(strassen && auflSet.has(strassen))) {
+        for (const m of [...aufl, regenAufl, ...messungen, ...(offen ? [offen] : []), ...mitOrt]) {
+          if (m === linienAufl || m === katVektor) continue;
+          for (const sch of m.schilder) {
+            if (sch.el.hidden) continue;
+            const k = sch.el.getBoundingClientRect();
+            strFrei.push({ left: k.left - r.left, right: k.right - r.left, top: k.top - r.top, bottom: k.bottom - r.top });
+          }
+        }
+      }
+      katNamenSetzen(r, gelTiefe, strFrei);
     }
     // Höhenzahlen, die sich am Schirm berühren: nur die erste bleibt; Straßennamen gehen vor
     if (linienSzene.visible) {
@@ -4663,7 +4802,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       geb: geb ? geb.gruppe.visible : gebLaeuft || false, dach: gebArt, sockel: !!(sockel && sockel.visible),
       achsen: achsen ? achsen.gruppe.visible : gemerkt.achsen,
       strassen: strassen ? strassen.gruppe.visible : strLaedt || false, strBreite: strBreite(),
-      kataster: kataster ? kataster.gruppe.visible : katLaedt || false,
+      kataster: kataster ? kataster.gruppe.visible : katLaedt || false, katVerdeckt,
       baeume: !!(baeume && baeume.gruppe.visible),
       kmlBreite: kmlAufl && kmlAufl.linien.length ? kmlBreite() : gemerkt.kmlBreite,
       kml: kmlAufl && kmlAufl.anzahl ? kmlAufl.gruppe.visible : gemerkt.kml, kmlNamen,
@@ -4694,7 +4833,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (g.dach && g.dach !== 'grau' && g.dach !== 'glas' && info.gebaeude && (g.dach !== 'luftbild' || info.luftbild)) dachSetzen(g.dach);
     if (g.sockel && !sockelKnopf.hidden) sockelSetzen(true);
     if (g.strassen && strKnopf && info.strassen) strKnopf.click();
-    if (g.kataster && katKnopf && info.kataster) katKnopf.click();
+    if (g.kataster && katKnopf && (info.kataster || info.flurstuecke)) katKnopf.click();
     if (g.baeume && baumKnopf && !baumKnopf.hidden) baeumeZeigen(true);
     if (g.kamera === 'ortho') klick('[data-kamera="ortho"]');
     if (g.grund && g.grund !== wurzel.dataset.grund) klick(`.lz-tafel [data-grund="${g.grund}"]`);
@@ -4767,7 +4906,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         const strAn = strassen ? strassen.gruppe.visible : strLaedt;
         if (g.strassen !== strAn) klick(strKnopf);
       }
-      if (info.kataster && katKnopf) {
+      if ((info.kataster || info.flurstuecke) && katKnopf) {
         const katAn = kataster ? kataster.gruppe.visible : katLaedt;
         if (g.kataster !== katAn) klick(katKnopf);
       }
