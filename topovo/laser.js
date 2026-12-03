@@ -2073,6 +2073,9 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    *  hinweglaufen statt ins Tal zu stürzen: steig = größte Steigung (sonst ungeglättet), luecke = so
    *  lange Stücke ohne Boden (Fluss unter der Brücke) werden geradlinig überbrückt, bruecke = das
    *  ganze Stück ist eine Brücke (OSM) und läuft gerade von Widerlager zu Widerlager. */
+  /* Zählt, wie viele abgetastete Stellen im Ausschnitt lagen — die Meldung „keine Bodenpunkte“ stimmte
+   * nicht, wenn eine Strecke nur mit ihrem Umrissrechteck den Ausschnitt streifte (03.12.2026, Dresden) */
+  let aufBodenDrin = 0;
   function aufBoden(pts, { steig = Infinity, luecke = 0, bruecke = false, fahrbahn = false } = {}) {
     const stuecke = [];
     let lauf = [];
@@ -2082,6 +2085,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
        * füllt das Bodenraster noch ein Stück weiter, Achsen, Straßen und Flurstücke liefen über den Rand
        * der Punkte hinaus (03.12.2026 bemerkt) */
       if (Math.abs(x) > halb || Math.abs(y) > halb || (umrissLokal && !imUmriss(x, y))) { ab(); return; }
+      aufBodenDrin++;
       const b = bodenHoehe(x, y);
       lauf.push({ x, y, z: b ? b.z : NaN, frei: !b || b.interpoliert });
     };
@@ -2223,6 +2227,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (!laeuft) return;
     achsKnopf.classList.remove('laedt');
     const gruppe = new THREE.Group(), schilder = [], laengste = new Map();
+    aufBodenDrin = 0;
     for (const a of liste) {
       for (const st of aufBoden(a.pts, ACHS_AUSGLEICH)) {
         gruppe.add(auflLinie(st, achsMat));
@@ -2241,7 +2246,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     quellenNeu();
     const text = laengste.size ? `${laengste.size} ${laengste.size === 1 ? 'Strecke' : 'Strecken'}` : 'keine';
     auflZeigen(achsen, achsKnopf, gemerkt.achsen !== false, text);
-    if (!laengste.size) hinweis(liste.length ? 'Unter den Streckenachsen liegen hier keine Bodenpunkte.' : 'Im Ausschnitt liegt keine Streckenachse der DB InfraGO.');
+    if (!laengste.size) hinweis(aufBodenDrin ? 'Unter den Streckenachsen liegen hier keine Bodenpunkte.' : 'Im Ausschnitt liegt keine Streckenachse der DB InfraGO.');
   }
   achsKnopf.addEventListener('click', () => {
     if (!achsen) return;
@@ -2333,6 +2338,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     strKnopf.classList.remove('laedt');
     if (!liste) { strKnopf.querySelector('small').textContent = 'aus'; hinweis('Das Straßennetz ließ sich nicht laden.'); return; }
     const gruppe = new THREE.Group(), schilder = [], stuecke = [];
+    aufBodenDrin = 0;
     for (const s of liste.strassen) for (const st of aufBoden(s.pts, { ...STR_AUSGLEICH[s.stufe], bruecke: !!s.bruecke })) stuecke.push({ stufe: s.stufe, st });
     /* Je Name das längste Stück und die wichtigste Stufe. Reihenfolge = Vorrang beim Entzerren
      * (strNamenSetzen): Hauptstraßen vor Nebenstraßen vor Wegen, darin die längeren zuerst. */
@@ -2356,7 +2362,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     strassenZeichnen();
     strZeigen(true);
     quellenNeu();
-    if (!stuecke.length) hinweis(liste.strassen.length ? 'Unter den Straßen liegen hier keine Bodenpunkte.' : 'Im Ausschnitt liegt keine Straße.');
+    if (!stuecke.length) hinweis(aufBodenDrin ? 'Unter den Straßen liegen hier keine Bodenpunkte.' : 'Im Ausschnitt liegt keine Straße.');
   }
   if (strKnopf) strKnopf.addEventListener('click', () => {
     if (strLaedt) return;
@@ -2446,6 +2452,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     katKnopf.classList.remove('laedt');
     if (!liste) { katKnopf.querySelector('small').textContent = 'aus'; hinweis('Das Kataster ließ sich nicht laden.'); return; }
     const gesehen = new Set(), pos = [], schilder = [];
+    aufBodenDrin = 0;
     const punkt = p => `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)}`;
     for (const f of liste) {
       for (const ring of f.ringe) {
@@ -2480,7 +2487,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     kataster = { gruppe, schilder, vektor: true, anzahl: liste.length };
     katZeigen(true);
     quellenNeu();
-    if (!pos.length) hinweis(liste.length ? 'Unter den Flurstücksgrenzen liegen hier keine Bodenpunkte.' : 'Im Ausschnitt liegt kein Flurstück.');
+    if (!pos.length) hinweis(aufBodenDrin ? 'Unter den Flurstücksgrenzen liegen hier keine Bodenpunkte.' : 'Im Ausschnitt liegt kein Flurstück.');
   }
   /** Flurstücksnummern: nur nah (ein Bildpunkt höchstens KAT_NAH_MPX Meter), nie übereinander und nicht über
    *  dem, was schon steht (frei: Straßennamen, Gipfel, KML …). Größe einmal gemessen wie bei den KML-Namen. */
