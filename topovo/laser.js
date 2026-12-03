@@ -775,6 +775,9 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   if (!info.kataster && !info.flurstuecke) weg('.lz-kataster');
   if (!d.klassen.some(([k]) => BAUM_KLASSEN.has(k)) || !d.klassen.some(([k]) => BODEN.has(k))) weg('.lz-baeume');
   if (!info.gebaeude && $('.lz-baeume').hidden) weg('.lz-geb-titel');
+  // Überschrift nach dem, was wirklich darunter steht (NRW, BB, BW, Sachsen: keine Bäume; 03.12.2026 bemerkt)
+  const gebH2 = $('.lz-geb-titel h2');
+  if (gebH2) gebH2.textContent = $('.lz-baeume').hidden ? 'Gebäude' : !info.gebaeude ? 'Bäume' : 'Gebäude und Bäume';
   // Sockel braucht Boden (Drohnenwolken ohne Klassen: keiner)
   if (!d.klassen.some(([k]) => BODEN.has(k))) weg('.lz-sockel');
   if (!info.gebaeude && !info.achsen && !info.kml && !info.strassen && !info.gipfel && !info.kataster && !info.flurstuecke) weg('.lz-aufl-titel');
