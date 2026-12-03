@@ -2060,6 +2060,8 @@ input[type="range"] { min-width: 0; }
   .schiene .schiene-werkzeug.gewaehlt { background: var(--accent-flaeche); color: var(--accent-ink); }
   /* Hinweise ganz unten (so gewünscht, 04.11.2026) */
   .schiene .schiene-unten { margin-top: auto; }
+  /* Ansicht und Hinweise zusammen unten — sonst teilten sich beide den freien Platz (03.12.2026) */
+  .schiene .schiene-unten + .schiene-unten { margin-top: 0; }
 
   /* Feste Leiste: .ui ist die Spalte, ihr Glas liegt als ::before dahinter —
      nicht auf .ui selbst, sonst würden die festen Anwendungen darin an der
