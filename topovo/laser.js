@@ -576,7 +576,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         <button type="button" class="seg-btn" data-box="aussen" data-ik="box-aussen" title="Ausblenden, was in der Box liegt">Außen</button>
       </div>
       <div class="seg seg-paar lz-box-mehr" role="group" aria-label="Box bearbeiten">
-        <button type="button" class="seg-btn is-on" data-box-griffe data-ik="griffe" aria-pressed="true" title="Seiten, Höhe, Verschieben (Mitte) und Drehen (blau außen) ziehen">Griffe</button>
+        <button type="button" class="seg-btn is-on" data-box-griffe data-ik="griffe" aria-pressed="true" title="Pfeile ziehen Seiten und Höhe, das Kreuz in der Mitte verschiebt, der Ring oben dreht">Pfeile</button>
         <button type="button" class="seg-btn" data-box-neu data-ik="neu" title="Box neu um die Bildmitte setzen">Neu setzen</button>
       </div>
       <p class="fine lz-box-mass"></p>
@@ -3739,6 +3739,80 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     marken.appendChild(el);
     boxGriffe.push({ userData: { art, vz }, position: new THREE.Vector3(), el });
   }
+  /* Seitengriffe als Pfeile in 3D (04.12.2026, so gewünscht: „statisch an der Box“): je Seite ein Pfeil, der
+   * aus der Fläche nach außen zeigt und mit der Box dreht. Auf dem Schirm gleich lang (PFEIL_PX), perspektivisch
+   * verkürzt; bei einer dünnen Scheibe zeigen die beiden Tiefenpfeile in entgegengesetzte Richtungen, decken
+   * sich also nicht. Weiß mit dunklem Rand, gezogen blau. Getroffen wird über die Mitte des Pfeils im Bild.
+   * Eigene Gruppe mit scale.z = 1/ueber, damit die Überhöhung der messSzene die Pfeile nicht verzerrt. */
+  const PFEIL_PX = 34, PFEIL_LUECKE = 0.2;
+  const pfeilGruppe = new THREE.Group();
+  boxGruppe.add(pfeilGruppe);
+  const pfeilTeile = (rS, rK, l0, lS, lK) => {
+    const schaft = new THREE.CylinderGeometry(rS, rS, lS, 16);
+    schaft.translate(0, l0 + lS / 2, 0);
+    const kopf = new THREE.ConeGeometry(rK, lK, 24);
+    kopf.translate(0, l0 + lS + lK / 2, 0);
+    return [schaft, kopf];
+  };
+  const pfeilInnen = pfeilTeile(0.055, 0.2, 0, 0.58, 0.42), pfeilRand = pfeilTeile(0.1, 0.27, -0.05, 0.6, 0.52);
+  const pfeilMatRand = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.55, depthTest: false, depthWrite: false });
+  for (const g of boxGriffe) {
+    const { art } = g.userData;
+    if (art !== 'x' && art !== 'y' && art !== 'z') continue;
+    g.el.style.visibility = 'hidden';           // nur noch Merker für sichtbar/gegriffen, gezeichnet wird in 3D
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, depthWrite: false, transparent: true });
+    const pfeil = new THREE.Group();
+    for (const geo of pfeilRand) { const m = new THREE.Mesh(geo, pfeilMatRand); m.renderOrder = 9; pfeil.add(m); }
+    for (const geo of pfeilInnen) { const m = new THREE.Mesh(geo, mat); m.renderOrder = 10; pfeil.add(m); }
+    pfeilGruppe.add(pfeil);
+    g.pfeil = pfeil; g.pfeilMat = mat; g.mitteW = new THREE.Vector3();
+  }
+  /* Drehen (04.12.2026, so gewünscht): waagrechter Ring um den Fuß des Hochpfeils statt eines Knopfs daneben.
+   * Hellblau wie Verschieben; getroffen wird nahe am Ring im Bild (g.ringPx), nicht an einem Punkt. */
+  const RING_TEILE = 32;
+  const ringGriff = boxGriffe.find(g => g.userData.art === 'drehen');
+  {
+    const ring = new THREE.Group();
+    const rand = new THREE.Mesh(new THREE.TorusGeometry(1, 0.13, 10, 64), pfeilMatRand);
+    rand.renderOrder = 9;
+    const mat = new THREE.MeshBasicMaterial({ color: 0x8cc4f2, depthTest: false, depthWrite: false, transparent: true });
+    const kern = new THREE.Mesh(new THREE.TorusGeometry(1, 0.075, 10, 64), mat);
+    kern.renderOrder = 10;
+    ring.add(rand, kern);
+    pfeilGruppe.add(ring);
+    ringGriff.ring = ring; ringGriff.pfeilMat = mat; ringGriff.ringR = 0;
+    ringGriff.el.style.visibility = 'hidden';
+  }
+  const Y_ACHSE = new THREE.Vector3(0, 1, 0);
+  /** Pfeile an ihre Fläche, Länge nach Schirm; merkt die Mitte jedes Pfeils in Weltlage (g.mitteW). */
+  function pfeileSetzen() {
+    pfeilGruppe.scale.z = 1 / ueber;
+    pfeilGruppe.visible = box.griffe;
+    const hoehe = renderer.domElement.clientHeight || 1;
+    for (const g of boxGriffe) {
+      if (!g.pfeil) continue;
+      const fuss = welt(g.position);
+      const mPx = kamera === orthoKamera ? (orthoKamera.top - orthoKamera.bottom) / orthoKamera.zoom / hoehe
+        : 2 * kamera.position.distanceTo(fuss) * Math.tan(kamera.fov * Math.PI / 360) / hoehe;
+      const L = PFEIL_PX * mPx, dir = boxAchse(g.userData.art).multiplyScalar(g.userData.vz);
+      const start = fuss.clone().addScaledVector(dir, L * PFEIL_LUECKE);
+      g.pfeil.position.copy(start);
+      g.pfeil.quaternion.setFromUnitVectors(Y_ACHSE, dir);
+      g.pfeil.scale.setScalar(L);
+      g.mitteW.copy(start).addScaledVector(dir, L * 0.5);
+      g.pfeilMat.color.set(boxZug && boxZug.g === g ? 0x55a5e7 : 0xffffff);
+      g.pfeil.visible = true;                   // hinter der Kamera blendet bild() ihn wieder aus
+    }
+    // Ring: Halbmesser ⅝ der Pfeillänge, liegt auf der Deckfläche
+    const fuss = welt(ringGriff.position);
+    const mPx = kamera === orthoKamera ? (orthoKamera.top - orthoKamera.bottom) / orthoKamera.zoom / hoehe
+      : 2 * kamera.position.distanceTo(fuss) * Math.tan(kamera.fov * Math.PI / 360) / hoehe;
+    ringGriff.ringR = PFEIL_PX * mPx * 0.625;
+    ringGriff.ring.position.copy(fuss);
+    ringGriff.ring.scale.setScalar(ringGriff.ringR);
+    ringGriff.ring.visible = true;
+    ringGriff.pfeilMat.color.set(boxZug && boxZug.g === ringGriff ? 0x55a5e7 : 0x8cc4f2);
+  }
   // Beim Ziehen: Länge der gezogenen Seite bzw. Winkel neben dem Griff
   const griffWert = document.createElement('div');
   griffWert.className = 'lz-marke gross lz-griff-wert';
@@ -3750,12 +3824,10 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   function griffLage(g) {
     const { art, vz } = g.userData, m = box.mitte.clone();
     if (art === 'x' || art === 'y') return m.add(boxAchse(art).multiplyScalar(vz * box.halb[art]));
-    // Höhe an der Südwest-Kante (oben/unten), nicht in der Mitte der Deckfläche: Von schräg oben lagen
-    // sie sonst mit dem Verschiebegriff auf einer Linie
-    if (art === 'z') return m.add(boxAchse('x').multiplyScalar(-box.halb.x)).add(boxAchse('y').multiplyScalar(-box.halb.y))
-      .add(new THREE.Vector3(0, 0, vz * box.halb.z));
-    // Drehen: an der Ostseite; im Bild rückt bild() ihn 40 px weiter hinaus
-    if (art === 'drehen') return m.add(boxAchse('x').multiplyScalar(box.halb.x));
+    // Höhe mittig auf Deck- und Bodenfläche (04.12.2026, so gewünscht; vorher an der Südwest-Kante)
+    if (art === 'z') return m.add(new THREE.Vector3(0, 0, vz * box.halb.z));
+    // Drehen: Ring um den Fuß des Hochpfeils, also auch Mitte der Deckfläche
+    if (art === 'drehen') return m.add(new THREE.Vector3(0, 0, box.halb.z));
     return m;
   }
   function boxZeichnen() {
@@ -3948,14 +4020,15 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     let best = null, bestA = tol;
     for (const g of boxGriffe) {
       if (g.el.hidden || g.sx == null) continue;
-      const a = Math.hypot(g.sx + r.left - ev.clientX, g.sy + r.top - ev.clientY);
+      const a = g.ringPx ? Math.min(...g.ringPx.map(q => Math.hypot(q.x + r.left - ev.clientX, q.y + r.top - ev.clientY)))
+        : Math.hypot(g.sx + r.left - ev.clientX, g.sy + r.top - ev.clientY);
       if (a < bestA) { bestA = a; best = g; }
     }
     if (!best) return;
     ev.stopImmediatePropagation();
     ev.preventDefault();
     // Drehen und Verschieben in der waagerechten Ebene durch die Mitte der Box
-    const hw = welt(best.userData.art === 'drehen' ? box.mitte : best.position), ray = strahlBei(ev.clientX, ev.clientY);
+    const hw = welt(best.position), ray = strahlBei(ev.clientX, ev.clientY);
     boxZug = { g: best, id: ev.pointerId, mitte: box.mitte.clone(), halb: box.halb.clone(), winkel: box.winkel, hw,
       start: ebeneTreffer(ray, hw.z), t0: null };
     boxZug.t0 = boxAchsT(boxZug, ray);
@@ -4563,6 +4636,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (!neu) return;
     neu = false;
     tiefeAnpassen();
+    if (box.an) pfeileSetzen();
     // Messkugeln bleiben auf dem Schirm gleich groß
     for (const k of [...kugeln, ...auflKugeln]) k.scale.setScalar((k.userData.faktor || 1) * (kamera === orthoKamera
       ? (orthoKamera.top - orthoKamera.bottom) / orthoKamera.zoom * 0.0045
@@ -4642,64 +4716,34 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     // Griffe der Limitbox: an ihre Stelle, die Doppelpfeile in die Richtung ihrer Achse im Bild
     const griffeDa = box.an > 0 && box.griffe;
     const imBild = p => { v.set(p.x, p.y, p.z * ueber).project(kamera); return { x: (v.x + 1) / 2 * r.width, y: (1 - v.y) / 2 * r.height, sicht: v.z < 1 }; };
-    /* Erst alle Lagen und Richtungen, dann entzerren (03.12.2026): Bei einer dünnen Scheibe lagen die beiden
-     * Griffe einer Achse samt Verschiebegriff übereinander. Liegt ein Paar enger als GRIFF_ABSTAND, rückt es
-     * entlang seiner Achse im Bild auseinander — x und y um die Mitte, wo der Verschiebegriff sitzt, also
-     * weiter. Steht eine Achse fast senkrecht zum Bild, gilt „nach oben“. Gezogen wird ab dem Punkt, an dem
-     * man greift (boxZug.t0), die verschobene Lage springt also nicht. */
-    const lagen = new Map();
+    /* Lagen im Bild, fest an der Box (04.12.2026): Seitenpfeile sind 3D (pfeileSetzen), hier nur ihre Mitte fürs
+     * Treffen. Verschieben in der Mitte, Drehen am Ring um den Hochpfeil. Gezogen wird ab dem Punkt,
+     * an dem man greift (boxZug.t0). */
     for (const g of boxGriffe) {
-      const a = griffeDa ? imBild(g.position) : null;
-      if (!a || !a.sicht) { lagen.set(g, null); continue; }
       const { art } = g.userData;
-      let w = 0;
-      if (art !== 'mitte') {
-        const achse = art === 'drehen' ? 'x' : art;
-        const b = imBild(g.position.clone().add(boxAchse(achse).multiplyScalar(Math.max(1, box.halb[achse] * 0.2))));
-        w = Math.hypot(b.x - a.x, b.y - a.y) < 2 ? -Math.PI / 2 : Math.atan2(b.y - a.y, b.x - a.x);
+      let a = null;
+      if (griffeDa) {
+        if (g.pfeil) { v.copy(g.mitteW).project(kamera); a = { x: (v.x + 1) / 2 * r.width, y: (1 - v.y) / 2 * r.height, sicht: v.z < 1 }; }
+        else a = imBild(g.position);
+        if (art === 'drehen' && a.sicht) {
+          // Ring im Bild abtasten; Wertanzeige rechts am Ring
+          const c = welt(g.position);
+          g.ringPx = [];
+          for (let i = 0; i < RING_TEILE; i++) {
+            const t = i / RING_TEILE * Math.PI * 2;
+            v.set(c.x + Math.cos(t) * g.ringR, c.y + Math.sin(t) * g.ringR, c.z).project(kamera);
+            g.ringPx.push({ x: (v.x + 1) / 2 * r.width, y: (1 - v.y) / 2 * r.height });
+          }
+          const rechts = g.ringPx.reduce((m, q) => q.x > m.x ? q : m);
+          a = { x: rechts.x, y: rechts.y, sicht: true };
+        }
       }
-      lagen.set(g, { x: a.x, y: a.y, w });
-    }
-    const griff = (art, vz) => boxGriffe.find(g => g.userData.art === art && g.userData.vz === vz);
-    for (const [achse, halb] of [['x', 46], ['y', 46], ['z', 26]]) {
-      const p = lagen.get(griff(achse, 1)), m = lagen.get(griff(achse, -1));
-      if (!p || !m || Math.hypot(p.x - m.x, p.y - m.y) >= 2 * halb) continue;
-      const cx = (p.x + m.x) / 2, cy = (p.y + m.y) / 2, ux = Math.cos(p.w), uy = Math.sin(p.w);
-      p.x = cx + ux * halb; p.y = cy + uy * halb;
-      m.x = cx - ux * halb; m.y = cy - uy * halb;
-    }
-    // Drehen 40 px außen am Griff der Ostseite — auch, wenn der eben auseinandergerückt ist
-    const xPlus = lagen.get(griff('x', 1)), drehL = lagen.get(griff('drehen', 0));
-    if (drehL) { const o = xPlus || drehL; drehL.x = o.x + Math.cos(drehL.w) * 40; drehL.y = o.y + Math.sin(drehL.w) * 40; }
-    // Griffe verschiedener Achsen (etwa Höhe oben und Tiefe hinten) dürfen sich auch nicht decken: Paare enger
-    // als GRIFF_MIN rücken auseinander, der Verschiebegriff bleibt stehen. Gegriffen wird nach der Bildlage.
-    const GRIFF_MIN = 40, frei = boxGriffe.map(g => [g, lagen.get(g)]).filter(([, a]) => a);
-    for (let runde = 0; runde < 6; runde++) {
-      let bewegt = false;
-      for (let i = 0; i < frei.length; i++) for (let j = i + 1; j < frei.length; j++) {
-        const [gi, a] = frei[i], [gj, b] = frei[j];
-        let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
-        if (d >= GRIFF_MIN) continue;
-        if (d < 0.5) { dx = 0; dy = 1; d = 1; }
-        const fa = gi.userData.art === 'mitte' ? 0 : gj.userData.art === 'mitte' ? 1 : 0.5, fb = 1 - fa;
-        const schub = GRIFF_MIN - d;
-        a.x -= dx / d * schub * fa; a.y -= dy / d * schub * fa;
-        b.x += dx / d * schub * fb; b.y += dy / d * schub * fb;
-        bewegt = true;
-      }
-      if (!bewegt) break;
-    }
-    for (const g of boxGriffe) {
-      const a = lagen.get(g);
-      g.el.hidden = !a;
-      if (!a) continue;
-      let dreh = '';
-      const { art } = g.userData;
-      if (art !== 'mitte' && art !== 'drehen') dreh = `rotate(${a.w}rad)`;
+      g.el.hidden = !a || !a.sicht;
+      if (g.pfeil && g.el.hidden) g.pfeil.visible = false;
+      if (g.ring && g.el.hidden) { g.ring.visible = false; g.ringPx = null; }
+      if (g.el.hidden) continue;
       g.sx = a.x; g.sy = a.y;
-      // Nur das Symbol dreht sich, Kreis und Schatten bleiben ruhig
       g.el.style.transform = `translate(${a.x}px, ${a.y}px)`;
-      if (dreh) g.el.firstElementChild.style.transform = dreh;
     }
     if (boxZug) {
       const { art } = boxZug.g.userData, a = { x: boxZug.g.sx, y: boxZug.g.sy, sicht: !boxZug.g.el.hidden };
