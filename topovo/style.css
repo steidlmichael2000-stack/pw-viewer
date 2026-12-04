@@ -149,6 +149,9 @@ body {
    und damit hatte die Fläche die Höhe 0 */
 #glKarte { position: fixed; inset: 0; z-index: 0; pointer-events: none; background: var(--bg); }
 #glKarte[hidden] { display: none; }
+/* Dunkle Karte: Grund im Ton ihres Landes, nicht --bg — sonst hell beim Nachladen (DUNKEL_GRUND in app.js).
+   Ohne !important: applyBaseOpacity/glDeckungSetzen setzen beim Verblassen Weiß als Inline-Wert darüber. */
+.grund-dunkel #map, .grund-dunkel #map.leaflet-container, .grund-dunkel #glKarte { background: #050505; }
 /* Farbe und Abdunkeln der Bilder, wenn Leaflet sie zeichnet (applyBildRegler) */
 .dop-ebene { filter: saturate(var(--dop-farbe, 1)) brightness(var(--bild-hell, 1)); }
 .relief-ebene { filter: brightness(var(--bild-hell, 1)); }
@@ -426,6 +429,19 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 .stil-dark img, .osm-dunkel .leaflet-tile { filter: invert(1) hue-rotate(180deg) brightness(.56) contrast(1.12) saturate(.6); }
 .kartenstil-wahl .is-on { color: var(--accent); font-weight: 600; }
 .kartenstil-wahl .is-on .stil-kreis { border-color: var(--accent); }
+/* Dieselben Kreise unter Einstellungen → Karte → Grundkarte (grundWahl, 03.12.2026) */
+.grund-wahl { display: flex; justify-content: space-between; gap: 6px; margin: 2px 0 4px; }
+.grund-knopf {
+  flex: 1 1 0; min-width: 0; display: grid; justify-items: center; gap: 5px; padding: 4px 0;
+  border: 0; border-radius: var(--r-knopf); background: none; color: var(--muted);
+  font: inherit; font-size: .78rem; cursor: pointer;
+}
+.grund-knopf[hidden] { display: none; }
+.grund-knopf .stil-kreis { width: 56px; height: 56px; }
+.grund-knopf .stil-name { display: inline-flex; align-items: center; white-space: nowrap; }
+.grund-knopf .ifg-wahl-zeichen { margin: 0 0 0 4px; opacity: .7; }
+.grund-knopf.is-on { color: var(--accent); font-weight: 600; }
+.grund-knopf.is-on .stil-kreis { border-color: var(--accent); }
 
 /* Weitere Knöpfe des Schnellzugriffs, aussehen wie Standort und Messen */
 .mapkreis {
@@ -609,7 +625,13 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 .field { position: relative; flex: 1 1 0; min-width: 0; padding: 4px 10px 5px; border-radius: var(--r-knopf); }
 .field:focus-within { background: var(--panel-2); }
 .field-ref { flex-grow: 1.15; }
-.field + .field { box-shadow: inset 1px 0 0 var(--line); }
+/* Trennlinie als feiner Strich, nicht als inset-Schatten: an der Rundung des Feldes
+   lief der Schatten als weicher Bogen aus und sah wie ein Schatten aus. */
+.field + .field::before {
+  content: ''; position: absolute; left: -1px; top: 9px; bottom: 9px; width: 1px;
+  background: var(--line); pointer-events: none;
+}
+.field:focus-within::before, .field:focus-within + .field::before { opacity: 0; }
 
 .field label {
   display: block;
@@ -1928,6 +1950,35 @@ input[type="range"] { min-width: 0; }
    dann ein paar Pixel neben die Stelle. */
 .pin.neben { opacity: .7; }
 
+/* Gewählte Anlage statt Pin (anlageMarke, 03.12.2026): Betriebsstelle als großes Quadrat in ihrer Farbe,
+   Bahnübergang als Andreaskreuz in einem Ring; Brücke und Tunnel zeichnet die Karte als Band nach. */
+.anlage-marke {
+  display: grid; place-items: center; width: 30px; height: 30px;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, .45);
+}
+.anlage-marke.bs { width: 22px; height: 22px; margin: 4px; background: var(--art); border: 3px solid #fff; border-radius: 3px; }
+.anlage-marke.bs::after { content: ''; width: 6px; height: 6px; background: #fff; }
+.anlage-marke.bue { border-radius: 50%; background: #fff; border: 3px solid var(--art); }
+.anlage-marke.bue .ifg-bue { width: 16px; height: 16px; }
+
+/* Art als gefülltes Abzeichen — die Genauigkeit (±6 m) bleibt ein getöntes Schild daneben.
+   Feste Töne mit weißer Schrift, in Hell und Dunkel gleich (ART_FARBE.hell in app.js). */
+/* Art und Genauigkeit brechen gemeinsam um, nicht einzeln */
+.bb-tags { display: inline-flex; gap: 6px; flex-wrap: nowrap; align-items: baseline; }
+.tag.art { color: #fff; border-color: transparent; font-weight: 600; }
+.tag.art-bs { background-color: #1761a3; }
+.tag.art-br { background-color: #6d4fb3; }
+.tag.art-tu { background-color: #52606e; }
+.tag.art-bue { background-color: #c62828; }
+
+/* Angaben zur Anlage als Raster Beschriftung | Wert statt einer langen Zeile */
+.bb-felder {
+  display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px;
+  margin: 8px 0 0; font-size: .8rem; line-height: 1.35;
+}
+.bb-felder dt { color: var(--muted); }
+.bb-felder dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
 /* Kilometer am Pin — steht neben der Spitze, damit er auch ohne die untere
    Leiste und auf einem Bildschirmfoto ablesbar bleibt. */
 .pin-km {
@@ -2340,6 +2391,15 @@ body { font-variant-numeric: tabular-nums; }
   text-shadow: 0 0 3px rgba(0, 0, 0, .9), 0 0 6px rgba(0, 0, 0, .6);
 }
 .laser-rahmen { cursor: move; touch-action: none; }
+/* Eckgriffe des Rechtecks bzw. Rahmens (laserGriffeZeichnen): 34 px Trefferfläche, sichtbar ein weißer Knauf */
+.leaflet-marker-icon:has(> .laser-ecke) { touch-action: none; }
+.laser-ecke {
+  display: grid; place-items: center; width: 34px; height: 34px; cursor: nwse-resize; touch-action: none;
+}
+.laser-ecke::after {
+  content: ''; width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; border: 2.5px solid var(--accent); box-shadow: 0 1px 4px rgba(0, 0, 0, .45);
+}
 #laserLadenBtn:disabled { background: var(--panel-2); color: var(--muted-2); }
 /* Offline speichern (11.11.2026): Fortschritt unter den Knöpfen, darunter der
    Abschnitt „Auf dem Gerät“ mit je Kachel Name (Tipp zeigt sie), Größe, × */
@@ -2663,16 +2723,18 @@ body { font-variant-numeric: tabular-nums; }
    Drehen mit blauem Ring. Gezogen: weiß gefüllt. Die Lage setzt laser.js (translate, die
    Doppelpfeile zusätzlich rotate entlang ihrer Achse). */
 .lz-griff {
-  position: absolute; left: 0; top: 0; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%;
+  /* Ohne Kreis (04.12.2026): nur das Symbol, ein dunkler Schatten hält es auf hellen Punkten lesbar.
+     Die Fläche bleibt so groß wie vorher, gegriffen wird ohnehin nach der Bildlage. */
+  position: absolute; left: 0; top: 0; width: 28px; height: 28px; margin: -14px 0 0 -14px;
   display: grid; place-items: center; color: #fff;
-  background: var(--glass-dicht); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
-  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .9), var(--shadow);
 }
-.lz-griff svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.lz-griff.tun { box-shadow: inset 0 0 0 1.5px #55a5e7, var(--shadow); color: #8cc4f2; }
-.lz-griff.aktiv { background: #fff; color: #111; }
-.lz-griff.tun.aktiv { background: #55a5e7; color: #fff; }
-@media (pointer: coarse) { .lz-griff { width: 34px; height: 34px; margin: -17px 0 0 -17px; } .lz-griff svg { width: 18px; height: 18px; } }
+.lz-griff svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+  filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, .95)) drop-shadow(0 1px 3px rgba(0, 0, 0, .7)); }
+.lz-griff .spitze { fill: currentColor; stroke-width: 1.2; }
+.lz-griff.tun { color: #8cc4f2; }
+.lz-griff.aktiv { color: #55a5e7; }
+.lz-griff.tun.aktiv { color: #55a5e7; }
+@media (pointer: coarse) { .lz-griff { width: 34px; height: 34px; margin: -17px 0 0 -17px; } .lz-griff svg { width: 24px; height: 24px; } }
 .lz-griff-wert { color: var(--text); }
 .lz-fuss-punkte { display: block; font-variant-numeric: tabular-nums; }
 .lz-fuss {

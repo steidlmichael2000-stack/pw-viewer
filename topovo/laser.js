@@ -3724,7 +3724,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * Symbol: Doppelpfeil entlang der Achse, die sie ziehen (dreht sich mit der Ansicht), Kreuz zum
    * Verschieben, Kreispfeil zum Drehen. Getroffen wird über die Lage im Bild, nicht über das Element. */
   const GRIFF_IK = {
-    pfeil: '<path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/>',
+    // Kurzer Schaft, gefüllte Spitzen: bleibt gedreht sauber und hält Abstand zum Ring (04.12.2026)
+    pfeil: '<path d="M8 12h8"/><path class="spitze" d="M5 12l4-3.2v6.4zM19 12l-4-3.2v6.4z"/>',
     mitte: '<path d="M12 3.5v17M3.5 12h17M9.5 6 12 3.5 14.5 6M9.5 18l2.5 2.5 2.5-2.5M6 9.5 3.5 12 6 14.5M18 9.5l2.5 2.5-2.5 2.5"/>',
     drehen: '<path d="M18.5 12a6.5 6.5 0 1 1-1.9-4.6"/><path d="M17.5 3.8v3.9h-3.9"/>'
   };
@@ -3930,6 +3931,17 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     const t = (zw - ray.origin.z) / ray.direction.z;
     return t > 0 ? ray.origin.clone().addScaledVector(ray.direction, t) : null;
   };
+  /** Lage auf der Achse des gezogenen Griffs, dem Sehstrahl am nächsten (in m; z ohne Überhöhung) — null für
+   *  Verschieben/Drehen oder wenn Achse und Strahl fast parallel liegen. */
+  function boxAchsT(zug, ray) {
+    const { art } = zug.g.userData;
+    if (art === 'mitte' || art === 'drehen') return null;
+    const A = boxAchse(art, zug.winkel), w = zug.hw.clone().sub(ray.origin);
+    const b = A.dot(ray.direction), d = A.dot(w), e = ray.direction.dot(w), nenner = 1 - b * b;
+    if (nenner < 1e-6) return null;
+    const t = (b * e - d) / nenner;
+    return art === 'z' ? t / ueber : t;
+  }
   wurzel.addEventListener('pointerdown', ev => {
     if (!box.an || !box.griffe || ev.target !== flaeche || ev.button > 0) return;
     const r = flaeche.getBoundingClientRect(), tol = ev.pointerType === 'touch' ? 26 : 16;
@@ -3945,7 +3957,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     // Drehen und Verschieben in der waagerechten Ebene durch die Mitte der Box
     const hw = welt(best.userData.art === 'drehen' ? box.mitte : best.position), ray = strahlBei(ev.clientX, ev.clientY);
     boxZug = { g: best, id: ev.pointerId, mitte: box.mitte.clone(), halb: box.halb.clone(), winkel: box.winkel, hw,
-      start: ebeneTreffer(ray, hw.z) };
+      start: ebeneTreffer(ray, hw.z), t0: null };
+    boxZug.t0 = boxAchsT(boxZug, ray);
     steuerung.enabled = false;
     flaeche.setPointerCapture(ev.pointerId);
     flaeche.classList.add('zieht');
@@ -3965,12 +3978,10 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         box.winkel = boxZug.winkel + Math.atan2(p.y - m.y, p.x - m.x) - Math.atan2(boxZug.start.y - m.y, boxZug.start.x - m.x);
       }
     } else {
-      // Nächster Punkt der Achse (durch den Griff) zum Sehstrahl
-      const A = boxAchse(art, boxZug.winkel), w = hw.clone().sub(ray.origin);
-      const b = A.dot(ray.direction), d = A.dot(w), e = ray.direction.dot(w), nenner = 1 - b * b;
-      if (nenner < 1e-6) return;
-      let t = (b * e - d) / nenner;
-      if (art === 'z') t /= ueber;
+      // Nächster Punkt der Achse (durch den Griff) zum Sehstrahl, ab dem Punkt beim Greifen
+      const t1 = boxAchsT(boxZug, ray);
+      if (t1 == null) return;
+      const t = t1 - (boxZug.t0 || 0);
       // Gegenseite fest: neue Ausdehnung, Mitte rückt um die Hälfte
       const alt = boxZug.halb[art] * 2, neuL = Math.max(0.5, alt + vz * t), dl = (neuL - alt) / 2;
       box.halb[art] = neuL / 2;
@@ -4631,21 +4642,64 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     // Griffe der Limitbox: an ihre Stelle, die Doppelpfeile in die Richtung ihrer Achse im Bild
     const griffeDa = box.an > 0 && box.griffe;
     const imBild = p => { v.set(p.x, p.y, p.z * ueber).project(kamera); return { x: (v.x + 1) / 2 * r.width, y: (1 - v.y) / 2 * r.height, sicht: v.z < 1 }; };
+    /* Erst alle Lagen und Richtungen, dann entzerren (03.12.2026): Bei einer dünnen Scheibe lagen die beiden
+     * Griffe einer Achse samt Verschiebegriff übereinander. Liegt ein Paar enger als GRIFF_ABSTAND, rückt es
+     * entlang seiner Achse im Bild auseinander — x und y um die Mitte, wo der Verschiebegriff sitzt, also
+     * weiter. Steht eine Achse fast senkrecht zum Bild, gilt „nach oben“. Gezogen wird ab dem Punkt, an dem
+     * man greift (boxZug.t0), die verschobene Lage springt also nicht. */
+    const lagen = new Map();
     for (const g of boxGriffe) {
       const a = griffeDa ? imBild(g.position) : null;
-      g.el.hidden = !a || !a.sicht;
-      if (g.el.hidden) continue;
-      let dreh = '';
+      if (!a || !a.sicht) { lagen.set(g, null); continue; }
       const { art } = g.userData;
+      let w = 0;
       if (art !== 'mitte') {
         const achse = art === 'drehen' ? 'x' : art;
         const b = imBild(g.position.clone().add(boxAchse(achse).multiplyScalar(Math.max(1, box.halb[achse] * 0.2))));
-        const w = Math.atan2(b.y - a.y, b.x - a.x);
-        if (art === 'drehen') { a.x += Math.cos(w) * 40; a.y += Math.sin(w) * 40; }
-        else dreh = ` rotate(${w}rad)`;
+        w = Math.hypot(b.x - a.x, b.y - a.y) < 2 ? -Math.PI / 2 : Math.atan2(b.y - a.y, b.x - a.x);
       }
+      lagen.set(g, { x: a.x, y: a.y, w });
+    }
+    const griff = (art, vz) => boxGriffe.find(g => g.userData.art === art && g.userData.vz === vz);
+    for (const [achse, halb] of [['x', 46], ['y', 46], ['z', 26]]) {
+      const p = lagen.get(griff(achse, 1)), m = lagen.get(griff(achse, -1));
+      if (!p || !m || Math.hypot(p.x - m.x, p.y - m.y) >= 2 * halb) continue;
+      const cx = (p.x + m.x) / 2, cy = (p.y + m.y) / 2, ux = Math.cos(p.w), uy = Math.sin(p.w);
+      p.x = cx + ux * halb; p.y = cy + uy * halb;
+      m.x = cx - ux * halb; m.y = cy - uy * halb;
+    }
+    // Drehen 40 px außen am Griff der Ostseite — auch, wenn der eben auseinandergerückt ist
+    const xPlus = lagen.get(griff('x', 1)), drehL = lagen.get(griff('drehen', 0));
+    if (drehL) { const o = xPlus || drehL; drehL.x = o.x + Math.cos(drehL.w) * 40; drehL.y = o.y + Math.sin(drehL.w) * 40; }
+    // Griffe verschiedener Achsen (etwa Höhe oben und Tiefe hinten) dürfen sich auch nicht decken: Paare enger
+    // als GRIFF_MIN rücken auseinander, der Verschiebegriff bleibt stehen. Gegriffen wird nach der Bildlage.
+    const GRIFF_MIN = 40, frei = boxGriffe.map(g => [g, lagen.get(g)]).filter(([, a]) => a);
+    for (let runde = 0; runde < 6; runde++) {
+      let bewegt = false;
+      for (let i = 0; i < frei.length; i++) for (let j = i + 1; j < frei.length; j++) {
+        const [gi, a] = frei[i], [gj, b] = frei[j];
+        let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+        if (d >= GRIFF_MIN) continue;
+        if (d < 0.5) { dx = 0; dy = 1; d = 1; }
+        const fa = gi.userData.art === 'mitte' ? 0 : gj.userData.art === 'mitte' ? 1 : 0.5, fb = 1 - fa;
+        const schub = GRIFF_MIN - d;
+        a.x -= dx / d * schub * fa; a.y -= dy / d * schub * fa;
+        b.x += dx / d * schub * fb; b.y += dy / d * schub * fb;
+        bewegt = true;
+      }
+      if (!bewegt) break;
+    }
+    for (const g of boxGriffe) {
+      const a = lagen.get(g);
+      g.el.hidden = !a;
+      if (!a) continue;
+      let dreh = '';
+      const { art } = g.userData;
+      if (art !== 'mitte' && art !== 'drehen') dreh = `rotate(${a.w}rad)`;
       g.sx = a.x; g.sy = a.y;
-      g.el.style.transform = `translate(${a.x}px, ${a.y}px)${dreh}`;
+      // Nur das Symbol dreht sich, Kreis und Schatten bleiben ruhig
+      g.el.style.transform = `translate(${a.x}px, ${a.y}px)`;
+      if (dreh) g.el.firstElementChild.style.transform = dreh;
     }
     if (boxZug) {
       const { art } = boxZug.g.userData, a = { x: boxZug.g.sx, y: boxZug.g.sy, sicht: !boxZug.g.el.hidden };
