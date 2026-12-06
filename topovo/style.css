@@ -253,10 +253,35 @@ body {
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
   cursor: pointer;
 }
-.north svg { width: 27px; height: 27px; }
-.north .nord { fill: var(--bad); }
-.north .sued { fill: var(--muted-2); }
-.north text { fill: var(--muted); font-family: inherit; font-size: 8px; font-weight: 600; }
+.north .nordnadel { --nn: 28px; }
+
+/* Nordnadel (06.12.2026) für Karte und Laserviewer: eine Doppelpyramide — je Hälfte oben zwei und unten zwei
+ * Flächen, die sich am Rand treffen; Grat oben und unten auf der Mittelachse. So sieht sie von oben und von unten
+ * gleich massiv aus (so gewünscht, die einfache Form war von unten hohl). Norden in der Signalfarbe, Süden grau.
+ * In der Karte dreht sie nur (syncNorth), im Viewer kippt sie mit der Kamera (nordSetzen in laser.js). */
+.nordnadel { --nn-h: calc(var(--nn, 30px) * .17 * .6157); /* Grathöhe = Flächenbreite · sin 38° */
+  position: relative; display: block; width: var(--nn, 30px); height: var(--nn, 30px); transform-style: preserve-3d; }
+.nordnadel i, .nordnadel b { position: absolute; backface-visibility: hidden; }
+.nordnadel i { width: 17%; height: 46%; }
+.nordnadel .nl, .nordnadel .sl { left: 33%; transform-origin: 100% 50%; transform: translateZ(var(--nn-h)) rotateY(-38deg); }
+.nordnadel .nr, .nordnadel .sr { left: 50%; transform-origin: 0 50%; transform: translateZ(var(--nn-h)) rotateY(38deg); }
+/* Unterseite: zusätzlich umgedreht (rotateX 180°), damit ihre Vorderseite nach unten zeigt — sichtbar ist je Fläche
+ * nur die Vorderseite (backface-visibility), sonst schien von schräg unten die Oberseite durch. Die Dreiecke dafür
+ * senkrecht gespiegelt. */
+.nordnadel .nl.u, .nordnadel .sl.u { transform: translateZ(calc(-1 * var(--nn-h))) rotateY(38deg) rotateX(180deg); }
+.nordnadel .nr.u, .nordnadel .sr.u { transform: translateZ(calc(-1 * var(--nn-h))) rotateY(-38deg) rotateX(180deg); }
+.nordnadel .nl { top: 4%; clip-path: polygon(100% 0, 100% 100%, 0 100%); background: var(--nn-n1, #8cc4f2); }
+.nordnadel .nr { top: 4%; clip-path: polygon(0 0, 100% 100%, 0 100%); background: var(--nn-n2, #2f7fc4); }
+.nordnadel .sl { top: 50%; clip-path: polygon(0 0, 100% 0, 100% 100%); background: var(--nn-s1, color-mix(in srgb, var(--muted) 85%, transparent)); }
+.nordnadel .sr { top: 50%; clip-path: polygon(0 0, 100% 0, 0 100%); background: var(--nn-s2, color-mix(in srgb, var(--muted) 45%, transparent)); }
+.nordnadel .nl.u { clip-path: polygon(100% 100%, 100% 0, 0 0); background: #5d9bd2; }
+.nordnadel .nr.u { clip-path: polygon(0 100%, 100% 0, 0 0); background: #22608f; }
+.nordnadel .sl.u { clip-path: polygon(0 100%, 100% 100%, 100% 0); background: var(--nn-s3, color-mix(in srgb, var(--muted) 60%, transparent)); }
+.nordnadel .sr.u { clip-path: polygon(0 100%, 100% 100%, 0 0); background: var(--nn-s4, color-mix(in srgb, var(--muted) 32%, transparent)); }
+/* Naben auf beiden Graten */
+.nordnadel b { position: absolute; left: 50%; top: 50%; width: 12%; height: 12%; margin: -6% 0 0 -6%; border-radius: 50%;
+  transform: translateZ(calc(var(--nn-h) + .4px)); background: var(--nn-nabe, #f2f4f7); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .35); }
+.nordnadel b.u { transform: translateZ(calc(-1 * var(--nn-h) - .4px)) rotateX(180deg); }
 
 /* Standortknopf — rechts, über den Zoomknöpfen */
 .maploc {
@@ -406,7 +431,10 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 .schnell-zeile:not(.drin) .schnell-zeichen { color: var(--good, var(--accent)); }
 .schnell-griff { width: 14px; height: 10px; border-block: 2px solid var(--muted-2); position: relative; }
 .schnell-griff::after { content: ""; position: absolute; left: 0; right: 0; top: 2px; border-top: 2px solid var(--muted-2); }
-.schnell-zeile.zieht { box-shadow: var(--shadow); border-color: var(--accent); position: relative; z-index: 1; cursor: grabbing; }
+.schnell-zeile.zieht { box-shadow: var(--shadow); border-color: var(--accent); position: relative; z-index: 2; cursor: grabbing; }
+/* Beim Sortieren rutschen die anderen weich, die gezogene folgt dem Finger ohne Verzug (wie .rk-sortiert) */
+.schnell-gruppe.sortiert .schnell-zeile { transition: transform .15s var(--auf); position: relative; }
+.schnell-gruppe.sortiert .schnell-zeile.zieht { transition: none; }
 .schnell-leer { margin: 0 0 6px; }
 
 /* Kartenstil: Vorschaukreise links neben dem Knopf, Glas wie die Knöpfe */
@@ -563,6 +591,19 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 .search { padding: 6px; }
 
 .qrow { display: flex; align-items: center; gap: 4px; }
+/* Menü offen am Handy: Überschrift statt Suche, der Menüknopf als × (wie der Routenkopf, der die Suche ersetzt) */
+.q-menue, .more .more-zu { display: none; }
+@media (max-width: 1009.98px) {
+  .menue-offen .qrow :is(#qGo, #q, #qClear) { display: none; }
+  .menue-offen .search .detail { display: none; }
+  .menue-offen .q-menue {
+    display: block; flex: 1 1 auto; margin: 0; padding: 11px 2px 11px 12px;
+    font-size: 1.06rem; font-weight: 500; color: var(--text);
+  }
+  .menue-offen .more .more-regler { display: none; }
+  .menue-offen .more .more-zu { display: block; }
+  .menue-offen .more.is-on { color: var(--muted); }
+}
 
 /* Die Lupe ist der Suchknopf. Sie sieht aus wie das Zeichen, das in jeder
    Suchzeile links steht -- und genau deshalb braucht es daneben keinen zweiten
@@ -1964,7 +2005,9 @@ input[type="range"] { min-width: 0; }
 /* Art als gefülltes Abzeichen — die Genauigkeit (±6 m) bleibt ein getöntes Schild daneben.
    Feste Töne mit weißer Schrift, in Hell und Dunkel gleich (ART_FARBE.hell in app.js). */
 /* Art und Genauigkeit brechen gemeinsam um, nicht einzeln */
-.bb-tags { display: inline-flex; gap: 6px; flex-wrap: nowrap; align-items: baseline; }
+/* Mittig zur Titelzeile, nicht auf der Schriftlinie: auf der Grundlinie hing das kleinere Abzeichen mit seinem
+   Innenabstand sichtbar tiefer als der Titel (04.12.2026 bemerkt, Bad Staffelstein) */
+.bb-tags { display: inline-flex; gap: 6px; flex-wrap: nowrap; align-items: center; align-self: center; }
 .tag.art { color: #fff; border-color: transparent; font-weight: 600; }
 .tag.art-bs { background-color: #1761a3; }
 .tag.art-br { background-color: #6d4fb3; }
@@ -2469,6 +2512,8 @@ body { font-variant-numeric: tabular-nums; }
 .lz-zu { right: var(--gap); top: calc(var(--gap) + var(--sa-oben)); }
 .lz-messen { left: var(--gap); bottom: calc(var(--gap) + var(--sa-unten)); }
 .lz-heim { right: var(--gap); bottom: calc(var(--gap) + var(--sa-unten)); }
+/* Nordpfeil (06.12.2026): Nadel flach auf dem Boden, Matrix aus der Kamera (nordSetzen in laser.js) */
+.lz-nord-bild { width: 36px; height: 36px; display: block; }
 /* Standort über der Startansicht; an wie der Standortknopf der Karte (getöntes Glas) */
 .lz-ort { right: var(--gap); bottom: calc(var(--gap) + 52px + var(--sa-unten)); }
 .lz-ort svg .voll { fill: currentColor; stroke: none; }
@@ -2823,6 +2868,8 @@ body { font-variant-numeric: tabular-nums; }
   .lz-seite .lz-leiste { margin-top: 12px; padding: 12px 14px 13px; border-radius: var(--r); background: var(--panel-2); position: relative; left: auto; right: auto; bottom: auto; }
   /* Die runden Knöpfe der Ecken übernimmt die Spalte */
   .lz-einst, .lz-messen, .lz-heim, .lz-zu, .lz-regen-knopf, .lz-regen-tafel, .lz-regen-leiste { display: none; }
+  /* Der Nordpfeil bleibt auch am Desktop, unten rechts */
+  .lz-knopf.lz-nord { display: grid; right: 16px; bottom: calc(16px + var(--sa-unten)); }
   /* Standort wie in Topovo oben rechts, nicht in der Spalte */
   .lz-ort { top: calc(68px + var(--sa-oben)); right: 16px; bottom: auto; }
   .lz-box-knopf { top: calc(16px + var(--sa-oben)); right: 16px; bottom: auto; }

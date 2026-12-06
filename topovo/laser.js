@@ -586,8 +586,11 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         <button type="button" data-box-ganz data-ik="rahmen" hidden title="Wieder den ganzen Ausschnitt laden">Ganzer Ausschnitt</button>
       </div>
     </div>
-    <button type="button" class="lz-knopf lz-heim" aria-label="Ansicht zurücksetzen">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4.5l8 7"/><path d="M6.5 9.5V19h11V9.5"/></svg>
+    <!-- Nordpfeil statt Startansicht (06.12.2026, so gewünscht): Doppelpyramide ohne „N“, als kleines three.js-Bild
+         (nordSetzen), dreht und kippt mit der Kamera. Tipp: nach Norden drehen; zeigt er schon nach Norden, die Startansicht.
+         Eine Fassung aus CSS-Flächen sah treppig aus und schien von unten durch. -->
+    <button type="button" class="lz-knopf lz-heim lz-nord" aria-label="Nach Norden ausrichten" title="Nach Norden ausrichten (nochmal: Startansicht)">
+      <canvas class="lz-nord-bild" width="72" height="72"></canvas>
     </button>
     <div class="lz-tafel" hidden>
       <!-- Oben fest die Punktgröße, darunter Abschnitte zum Aufklappen wie im Menü
@@ -3087,7 +3090,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
           g.fillRect(0, 0, c.width, c.height);
           g.drawImage(flaeche, 0, 0);
           const punkte = [], q = new THREE.Vector3();
-          if (kmlAufl && kmlAufl.gruppe.visible && kmlAufl.symGruppe.visible !== false) {
+          if (kmlAufl && kmlAufl.gruppe.visible) {
             for (const k of kmlAufl.pdfPunkte) {
               q.set(k.p.x, k.p.y, k.p.z * ueber).project(kamera);
               const fx = (q.x + 1) / 2, fy = (1 - q.y) / 2;
@@ -3371,7 +3374,64 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       reglerZeigen();
     }, err => console.warn(err));
   }
-  $('.lz-heim').addEventListener('click', heim);
+  /* Nordpfeil: Tipp dreht die Kamera um die Hochachse, bis Norden oben ist (Neigung und Abstand bleiben,
+   * gleitend in 0,4 s); zeigt er schon nach Norden, kommt die Startansicht. */
+  let nordDreh = null;
+  $('.lz-heim').addEventListener('click', () => {
+    const o = kamera.position.clone().sub(steuerung.target);
+    const r = Math.hypot(o.x, o.y);
+    const w = Math.atan2(o.x, -o.y);                 // 0 = Kamera südlich vom Ziel, Blick nach Norden
+    if (r < 1e-6 || Math.abs(w) < 0.01) { nordDreh = null; heim(); neu = true; return; }
+    nordDreh = { w0: w, t0: performance.now(), r, z: o.z };
+  });
+  function nordDrehSchritt() {
+    if (!nordDreh) return;
+    const t = Math.min(1, (performance.now() - nordDreh.t0) / 400), e = 1 - (1 - t) ** 3;
+    const w = nordDreh.w0 * (1 - e);
+    kamera.position.set(steuerung.target.x + nordDreh.r * Math.sin(w), steuerung.target.y - nordDreh.r * Math.cos(w), steuerung.target.z + nordDreh.z);
+    neu = true;
+    if (t >= 1) nordDreh = null;
+  }
+  steuerung.addEventListener('start', () => { nordDreh = null; });
+  /* Die Nadel als echter Körper (Doppelpyramide: Spitzen N/S, Flanken O/W, Grat oben/unten) in einem eigenen kleinen
+   * Renderer im Knopf. Ihre Kamera blickt aus derselben Richtung wie die große, das Licht hängt an der Kamera
+   * (gleichbleibende Schattierung). Ohne WebGL bleibt der Knopf leer, der Tipp geht trotzdem. */
+  const nordBild = $('.lz-nord-bild');
+  let nordR = null, nordSzene = null, nordKam = null;
+  nordBild.width = nordBild.height = Math.round(36 * Math.min(window.devicePixelRatio || 1, 3));
+  try {
+    nordR = new THREE.WebGLRenderer({ canvas: nordBild, alpha: true, antialias: true });
+    nordR.setPixelRatio(1);
+    nordR.setSize(nordBild.width, nordBild.height, false);
+    nordSzene = new THREE.Scene();
+    nordKam = new THREE.OrthographicCamera(-1.04, 1.04, 1.04, -1.04, 0.1, 10);
+    nordKam.up.set(0, 0, 1);
+    const licht = new THREE.DirectionalLight(0xffffff, 2.2);
+    licht.position.set(-1.2, 1.6, 3);
+    nordKam.add(licht);
+    nordSzene.add(nordKam, new THREE.AmbientLight(0xffffff, 0.9));
+    const L = 1, W = 0.3, H = 0.2;
+    const N = [0, L, 0], S = [0, -L, 0], O = [W, 0, 0], Wp = [-W, 0, 0], Ob = [0, 0, H], Un = [0, 0, -H];
+    const flaechen = (spitze, a, b) => [...spitze, ...a, ...Ob, ...spitze, ...Ob, ...b, ...spitze, ...b, ...Un, ...spitze, ...Un, ...a];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([...flaechen(N, Wp, O), ...flaechen(S, O, Wp)], 3));
+    g.computeVertexNormals();
+    g.addGroup(0, 12, 0); g.addGroup(12, 12, 1);
+    const mat = farbe => new THREE.MeshStandardMaterial({ color: farbe, flatShading: true, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide });
+    nordSzene.add(new THREE.Mesh(g, [mat('#3d8fd8'), mat('#d9dde3')]));
+  } catch (err) { console.warn(err); nordR = null; }
+  function nordSetzen() {
+    if (!nordR) return;
+    nordKam.quaternion.copy(kamera.quaternion);
+    nordKam.position.set(0, 0, 4).applyQuaternion(kamera.quaternion);
+    nordR.render(nordSzene, nordKam);
+  }
+  function nordEntsorgen() {
+    if (!nordR) return;
+    nordSzene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach(m => m.dispose()); });
+    nordR.dispose(); nordR.forceContextLoss(); nordR = null;
+  }
+
   /* Darstellung Punkte | Gelände: Im Gelände zeigt die Fläche den Boden, seine Punkte fallen
    * weg (bodenAus); Bäume, Häuser und der Rest bleiben Punkte und folgen den Klassen. */
   const darstKnoepfe = wurzel.querySelectorAll('[data-darstellung]');
@@ -4620,6 +4680,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (!laeuft) return;
     requestAnimationFrame(bild);
     fahrtSchritt();
+    nordDrehSchritt();
     steuerung.update();
     if (regen && regenLaeuft) {
       const jetztB = performance.now(), abstand = regenLetztesBild ? jetztB - regenLetztesBild : 16;
@@ -4636,6 +4697,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (!neu) return;
     neu = false;
     tiefeAnpassen();
+    nordSetzen();
     if (box.an) pfeileSetzen();
     // Messkugeln bleiben auf dem Schirm gleich groß
     for (const k of [...kugeln, ...auflKugeln]) k.scale.setScalar((k.userData.faktor || 1) * (kamera === orthoKamera
@@ -4696,6 +4758,9 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (geb) { geb.gruppe.visible = gebImZiel || geb.gruppe.visible; gebFlaeche.material = gebFlaecheMat; }
     if (effekte.linien) renderer.render(linienSzene, kamera);
     boxKlippen();
+    /* Fürs PDF ohne die KML-Symbole der Szene: das PDF zeichnet sie selbst (kleiner) — sonst standen sie doppelt da */
+    const pdfOhneSym = !!(pdfFang && kmlAufl);
+    if (pdfOhneSym) kmlAufl.symGruppe.visible = false;
     /* KML-Punkte hinter oder unter der Geländefläche (30.11.2026 gewünscht): erst blass ohne Tiefentest,
      * darüber wie gewohnt — so sieht man, dass da etwas liegt, und was frei liegt, bleibt kräftig. */
     if (gelTiefe && kmlAufl && kmlAufl.gruppe.visible && kmlAufl.punkte) {
@@ -4709,6 +4774,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     renderer.render(auflSzene, kamera);
     renderer.render(messSzene, kamera);
     renderer.autoClear = true;
+    if (pdfOhneSym) kmlAufl.symGruppe.visible = true;
     // „Ansicht als PDF“: gleich nach dem Zeichnen abgreifen, solange der Puffer noch steht
     if (pdfFang) { const f = pdfFang; pdfFang = null; f(); }
     // Beschriftungen der Messungen an ihre Stelle im Bild
@@ -5084,6 +5150,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
      * verliert der älteste — womöglich der von MapLibre oder dem Radar. */
     renderer.dispose();
     renderer.forceContextLoss();
+    nordEntsorgen();
     document.removeEventListener('keydown', taste);
     wurzel.remove();
     if (beimSchliessen) beimSchliessen();
