@@ -189,7 +189,8 @@ class Manager(tk.Tk):
             if name not in self.projekte:
                 self.projekte[name] = {**e, "_online": False, "_lokal": True}
         try:
-            self.liste_geaendert = bool(V.git("status", "--porcelain", "--", "pointclouds.json", "p").strip())
+            self.liste_geaendert = bool(V.git("status", "--porcelain", "--", "pointclouds.json", "p").strip()
+                                        or V.git("log", "--oneline", "@{u}..HEAD").strip())  # auch: festgehalten, aber nicht hochgekommen
         except V.Fehler:
             self.liste_geaendert = False
         self._zeichnen()
@@ -252,8 +253,11 @@ class Manager(tk.Tk):
             return
         mimetypes.add_type("application/wasm", ".wasm")
         mimetypes.add_type("text/javascript", ".js")
-        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(V.REPO))
-        handler.log_message = lambda *a: None
+        class Still(http.server.SimpleHTTPRequestHandler):
+            # Unter Windows (pythonw) gibt es kein sys.stderr, jede Meldung bräche die Antwort ab
+            def log_message(self, *a):
+                pass
+        handler = functools.partial(Still, directory=str(V.REPO))
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", VORSCHAU_PORT), handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

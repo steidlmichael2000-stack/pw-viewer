@@ -451,7 +451,9 @@ def vorbereiten(titel: str, beschreibung: str, name: str, wolke: Path | None, mo
             glb_bauen(obj, ordner / "model.glb", melden)
         eintrag["model"] = True
         eintrag["tris"] = glb_dreiecke(ordner / "model.glb")
-        if not wolke and not (ordner / "cloud.laz").exists() and not alt.get("laz"):
+        # Steht das Projekt schon in der Galerie, bleibt dessen Punktwolke („Leer gelassen bleibt, was schon da ist“)
+        if (not wolke and not (ordner / "cloud.laz").exists() and not alt.get("laz")
+                and not any(p["name"] == name for p in liste_lesen())):
             eintrag.setdefault("pointcloud", False)
         melden(f"Modell fertig: {(ordner / 'model.glb').stat().st_size / 1e6:.0f} MB, {tsd(eintrag['tris'])} Dreiecke")
 
@@ -521,14 +523,38 @@ def git(*args) -> str:
     return lauf(["git", "-C", str(REPO), *args])
 
 
-def git_veroeffentlichen(nachricht: str, dateien: list[str], melden):
-    melden("git: hole den Stand von GitHub …")
-    git("pull", "--rebase", "--autostash")
-    git("add", "--", *dateien)
-    if not git("diff", "--cached", "--name-only").strip():
-        melden("git: nichts zu veröffentlichen.")
+def _rebase_abbrechen():
+    try:
+        git("rebase", "--abort")
+    except Fehler:
+        pass  # kein Rebase offen (z. B. nur kein Netz)
+
+
+def stand_holen(melden):
+    """Vor dem Eintragen den Stand von GitHub holen: Zwei Rechner fügen beide oben in pointclouds.json ein,
+    ohne das kollidiert der zweite. Bei ungesicherten Änderungen nichts anfassen."""
+    if git("status", "--porcelain", "--untracked-files=no").strip():
         return
-    git("commit", "-m", nachricht)
+    melden("git: hole den Stand von GitHub …")
+    try:
+        git("pull", "--rebase")
+    except Fehler:
+        _rebase_abbrechen()  # ohne Netz geht es hier weiter, das Veröffentlichen meldet es dann
+
+
+def git_veroeffentlichen(nachricht: str, dateien: list[str], melden):
+    # Erst festhalten, dann holen: Mit „pull --autostash“ vor dem Commit landeten bei einem Konflikt die
+    # Konfliktmarken in pointclouds.json — git meldet dabei Erfolg — und die Galerie war tot.
+    git("add", "--", *dateien)
+    if git("diff", "--cached", "--name-only").strip():
+        git("commit", "-m", nachricht)
+    melden("git: hole den Stand von GitHub …")
+    try:
+        git("pull", "--rebase", "--autostash")
+    except Fehler:
+        _rebase_abbrechen()
+        raise
+    # Immer schieben: Scheiterte das beim letzten Mal, liegt der Commit nur hier
     melden("git: push …")
     git("push")
     melden("Online — GitHub Pages braucht 1–2 Minuten.")
@@ -564,6 +590,7 @@ def hochladen(name: str, melden):
         for f in POTREE_DATEIEN:
             args += ["--include", f"/{f}"]
         lauf(args)
+    stand_holen(melden)
     liste = liste_lesen()
     sauber = {k: v for k, v in eintrag.items() if not k.startswith("_")}
     for i, pc in enumerate(liste):

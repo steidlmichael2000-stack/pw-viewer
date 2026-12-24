@@ -2362,7 +2362,11 @@ self.onmessage = async ev => {
   if (ev.data.art === 'normalenTeil') { normalenTeil(ev.data); return; }          // Hilfs-Worker, siehe normalenParallel
   const istExport = ev.data.art === 'export';
   // Eins nach dem anderen: Laden und Export teilen sich den Speicher von laz-perf
-  if (abbruch) { if (istExport) self.postMessage({ art: 'fehler', text: 'Es läuft noch ein Auftrag.', export: true }); return; }
+  if (abbruch) {
+    // Immer antworten: Wer lädt, wartet sonst ewig („Dichter laden“ während eines Exports, bis v196)
+    self.postMessage({ art: 'fehler', text: exportLaeuft ? 'Es läuft noch ein Export.' : 'Es läuft noch ein Auftrag.', ...(istExport ? { export: true } : {}) });
+    return;
+  }
   abbruch = new AbortController();
   exportLaeuft = istExport;
   if (!istExport && Array.isArray(ev.data.kacheln) && !ev.data.art) BODEN = new Set(ev.data.boden || BODEN_BVV);

@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
-	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-0xPYukZd32K+3WaV2o1kmKLvVAiuoKfUGDt/nZnLmlk=' 'sha256-N3GayRwc4TS5qwHBEfqyvc6S/wvk16201Md7yi2oeAM=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://pwviewer-daten.steidl-michael2000.workers.dev; connect-src 'self' blob: https://pwviewer-daten.steidl-michael2000.workers.dev; worker-src 'self' blob:; base-uri 'self'">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-0xPYukZd32K+3WaV2o1kmKLvVAiuoKfUGDt/nZnLmlk=' 'sha256-AR7/nYU1smBlWETWC+npXUbh3SPUEzPgXD9m7BVoHtg=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://pwviewer-daten.steidl-michael2000.workers.dev; connect-src 'self' blob: https://pwviewer-daten.steidl-michael2000.workers.dev; worker-src 'self' blob:; base-uri 'self'">
 	<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 	<title>3D-Modell</title>
 	<link rel="icon" href="logo.svg" type="image/svg+xml">
@@ -540,7 +540,9 @@
 			camera.updateProjectionMatrix();
 			controls.update();
 
-			// Gespeicherte Ansicht (Perspektive/Ortho) anwenden, jetzt ist die Kamera gesetzt
+			// Gespeicherte Ansicht (Perspektive/Ortho) anwenden, jetzt ist die Kamera gesetzt.
+			// Waehrend des Ladens schon umgeschaltet? Dann von der frisch gesetzten Perspektive aus neu.
+			projMode = "perspective"; activeCamera = camera; controls.object = camera;
 			setProjection(localStorage.getItem("pw_model_proj") || "perspective");
 
 			loadingEl.style.display = "none";

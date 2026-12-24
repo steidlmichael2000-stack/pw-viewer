@@ -86,7 +86,7 @@ const zahl = (v, s = 2) =>v.toLocaleString('de-DE', { minimumFractionDigits: s, 
 const PUNKT_VS = `
   attribute vec3 farbe, normale;
   attribute float klasse;
-  uniform float groesse, skala, masken[32], licht, ortho, orthoSkala, maxPx, bodenAus;
+  uniform float groesse, skala, masken[32], bodenMaske[32], licht, ortho, orthoSkala, maxPx, bodenAus;
   uniform vec3 lichtRichtung;
   uniform int boxModus;
   uniform vec3 boxMitte, boxHalb;
@@ -114,7 +114,7 @@ const PUNKT_VS = `
     if (masken[int(klasse) & 31] < 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     // Darstellung „Gelände“: den Boden zeigt die Fläche, seine Punkte fallen weg
     int kl = int(klasse);
-    if (bodenAus > 0.5 && (kl == 2 || kl == 9 || kl == 23 || kl == 24)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    if (bodenAus > 0.5 && bodenMaske[kl & 31] > 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     // Limitbox: 1 nur innen zeigen, 2 nur außen
     if (boxModus > 0) {
       vec3 q = position - boxMitte;
@@ -758,7 +758,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   const $ = s => wurzel.querySelector(s);
   /* Einstellungen vom letzten Mal (einstStand/einstAnwenden unten). Topovo und
    * PW-Viewer liegen auf demselben Ursprung — je ein eigener Schlüssel. */
-  const EINST_SCHLUESSEL = info.utm ? 'topovo-laser-einst' : 'pwviewer-laser-einst';
+  const EINST_SCHLUESSEL = info.bereich ? 'topovo-laser-einst' : 'pwviewer-laser-einst';   // bereich gibt nur Topovo mit
   let gemerkt = {};
   try { gemerkt = JSON.parse(localStorage.getItem(EINST_SCHLUESSEL)) || {}; } catch { gemerkt = {}; }
 
@@ -790,6 +790,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   if (!info.luftbild) weg('[data-regen-ansicht="luftbild"]');
   // Höhenlinien kommen aus den Bodenpunkten — Drohnenwolken (PW-Viewer) haben keine
   if (!d.klassen.some(([k]) => BODEN.has(k))) weg('[data-effekt="linien"], [data-lz="regen"], [data-bereich="regen"], .lz-regen-knopf');
+  if (!info.bereich) weg('[data-lz="regen"], [data-bereich="regen"], .lz-regen-knopf');      // regen.js liegt nur bei Topovo
   /* In den Rastern zu zwei Spalten nimmt ein allein stehender letzter Knopf die
    * ganze Breite. Nach den sichtbaren gezählt — :nth-child zählt ausgeblendete
    * mit, dann stand „Neigung“ allein und „Luftbild“ breit darunter. */
@@ -804,7 +805,9 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
 
   /* ---------- Szene ---------- */
   const flaeche = $('.lz-flaeche');
-  const renderer = new THREE.WebGLRenderer({ canvas: flaeche, antialias: false, alpha: true });
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: flaeche, antialias: false, alpha: true }); }
+  catch (e) { console.warn(e); wurzel.remove(); throw new Error('WebGL2'); }     // sonst bliebe ein leeres Vollbild stehen
   /* Die Kantenschattierung braucht WebGL2 (texelFetch, Float-Tiefe). three.js fiele
    * sonst still auf WebGL1 zurück, und die Ansicht bliebe schwarz. */
   if (!renderer.capabilities.isWebGL2) {
@@ -845,6 +848,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   const material = new THREE.ShaderMaterial({
     vertexShader: PUNKT_VS, fragmentShader: PUNKT_FS,
     uniforms: { groesse: { value: 0.25 }, skala: { value: 1 }, masken: { value: masken }, licht: { value: 0.5 },
+      // Was Boden ist, sagt das Land (info.boden) — NRW hat die Klasse 26 statt 23 und 24
+      bodenMaske: { value: Array.from({ length: 32 }, (_, k) => (BODEN.has(k) ? 1 : 0)) },
       ortho: { value: 0 }, orthoSkala: { value: 1 }, maxPx: { value: 24 }, bodenAus: { value: 0 },
       boxModus: { value: 0 }, boxMitte: { value: new THREE.Vector3() }, boxHalb: { value: new THREE.Vector3(1, 1, 1) }, boxRot: { value: new THREE.Vector2(1, 0) },
       lichtRichtung: { value: new THREE.Vector3(-0.5, 0.5, Math.SQRT1_2) },
@@ -1499,7 +1504,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * mit — gleitend in 0,4 s (fahrtSchritt in bild), damit man sieht, wohin es geht. */
   let fahrt = null;
   function aufOrt() {
-    fahrt = { dv: ortStelle.clone().sub(steuerung.target), t0: performance.now(), weg: 0 };
+    fahrt = { dv: welt(ortStelle).sub(steuerung.target), t0: performance.now(), weg: 0 };
     neu = true;
   }
   function fahrtSchritt() {
@@ -1520,7 +1525,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   steuerung.addEventListener('end', () => { clearTimeout(bedientUhr); bedientUhr = setTimeout(() => { bedient = false; }, 4000); });
   const ortV = new THREE.Vector3();
   function ortAusDemBild() {
-    ortV.copy(ortStelle).project(kamera);
+    ortV.copy(welt(ortStelle)).project(kamera);
     if (ortV.z > 1) return true;            // hinter der Kamera
     const w = wurzel.clientWidth, h = wurzel.clientHeight, links = freiLinks();
     const x = (ortV.x + 1) / 2 * w, y = (1 - ortV.y) / 2 * h;
@@ -1561,7 +1566,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   function ortUmschalten() {
     if (ortWatch != null) {
       // Wie der Standortknopf der Karte: steht der Standort nicht im Blick, holt ihn der Tipp her
-      if (ortStelle && steuerung.target.distanceTo(ortStelle) > 3) { aufOrt(); return; }
+      if (ortStelle && steuerung.target.distanceTo(welt(ortStelle)) > 3) { aufOrt(); return; }
       ortAus();
       return;
     }
@@ -1898,18 +1903,18 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       const c = y * b + x, h = gl[c];
       if (h < 3 || (wald && !wald[c])) continue;
       const w = Math.max(1, Math.round(Math.min(4.5, 1.2 + 0.09 * h) / Z));
-      let spitze = true, voll = 0, alle = 0;
+      let spitze = true, voll = 0, felder = 0;
       for (let dy = -w; dy <= w && spitze; dy++) for (let dx = -w; dx <= w; dx++) {
         if (dx * dx + dy * dy > w * w) continue;
         const qx = x + dx, qy = y + dy;
         if (qx < 0 || qy < 0 || qx >= b || qy >= b) continue;
         const v = gl[qy * b + qx];
-        alle++; if (chm[qy * b + qx] > 0) voll++;
+        felder++; if (chm[qy * b + qx] > 0) voll++;
         // Gleich hoch: nur die erste (unten links) gilt
         if (v > h || (v === h && (dy < 0 || (dy === 0 && dx < 0)))) { spitze = false; break; }
       }
       // Leitungen, Masten, einzelne Ausreißer: um die Spitze zu wenig Bewuchs
-      if (!spitze || voll < alle * 0.45) continue;
+      if (!spitze || voll < felder * 0.45) continue;
       // Kaum Punkte unter der Oberfläche (3 × 3 um die Spitze): Brücke, Dach, Mauer — kein Baum
       let pa = 0, pt = 0;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { pa += alle[c + dy * b + dx]; pt += tief[c + dy * b + dx]; }
@@ -3370,8 +3375,10 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       geo.attributes.normale.array.set(a);
       geo.attributes.normale.needsUpdate = true;
       normKnopf.disabled = weissKnopf.disabled = lichtRegler.disabled = false;
-      lichtRegler.value = lichtWert;
+      // Der gemerkte Schatten kam oben nicht an, solange der Regler gesperrt war
+      lichtRegler.value = Number.isFinite(gemerkt.licht) ? gemerkt.licht : lichtWert;
       reglerZeigen();
+      if (faerbung === 'neigung') faerben();
     }, err => console.warn(err));
   }
   /* Nordpfeil: Tipp dreht die Kamera um die Hochachse, bis Norden oben ist (Neigung und Abstand bleiben,
@@ -3537,7 +3544,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     const r = flaeche.getBoundingClientRect();
     const x = (cx - r.left) / r.width * 2 - 1, y = -((cy - r.top) / r.height * 2 - 1);
     mvp.multiplyMatrices(kamera.projectionMatrix, kamera.matrixWorldInverse);
-    const m = mvp.elements, px = 2 / r.width, py = 2 / r.height, tol = 10;
+    const m = mvp.elements, tz = kamera.matrixWorldInverse.elements, px = 2 / r.width, py = 2 / r.height, tol = 10;
     let best = -1, bestWert = Infinity;
     const bodenWeg = gelaende && gelaende.visible;
     const aufFlaeche = gelaendeAn(x, y);
@@ -3552,7 +3559,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       const sy = (m[1] * a + m[5] * b + m[9] * c + m[13]) / w;
       const dx = (sx - x) / px, dy = (sy - y) / py, q = dx * dx + dy * dy;
       if (q > tol * tol) continue;
-      const wert = q + w * 0.05;     // bei gleicher Nähe der vordere
+      // Bei gleicher Nähe der vordere. Orthografisch ist w immer 1, deshalb die Tiefe aus der Kamera
+      const wert = q - (tz[2] * a + tz[6] * b + tz[10] * c + tz[14]) * 0.05;
       if (wert < bestWert) { bestWert = wert; best = i; }
     }
     const punkt = best < 0 ? null : new THREE.Vector3(d.xyz[3 * best], d.xyz[3 * best + 1], d.xyz[3 * best + 2]);
@@ -3752,7 +3760,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     let best = null, bestAbstand = 18;
     for (const m of offen ? [...messungen, offen] : messungen) {
       m.punkte.forEach((q, i) => {
-        v.copy(q).project(kamera);
+        v.copy(welt(q)).project(kamera);
         if (v.z >= 1) return;
         const a = Math.hypot((v.x + 1) / 2 * r.width + r.left - cx, (1 - v.y) / 2 * r.height + r.top - cy);
         if (a < bestAbstand) { bestAbstand = a; best = { m, i }; }
@@ -3960,8 +3968,17 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   /** Box neu um die Mitte des Blicks: ein Drittel des Ausschnitts, über die ganze Höhe. */
   function boxNeu() {
     const t = steuerung.target, h = Math.max(5, Math.round(info.seite / 6));
-    box.mitte.set(Math.max(-halb, Math.min(halb, t.x)), Math.max(-halb, Math.min(halb, t.y)), (zLo + zHi) / 2);
-    box.halb.set(h, h, Math.max(2, (zHi - zLo) / 2 + 2));
+    // Von der tiefsten zur höchsten sichtbaren Klasse — zLo/zHi (1 %) schnitten Masten und Gipfel ab
+    let unten = Infinity, oben = -Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!masken[d.klasse[i] & 31]) continue;
+      const z = d.xyz[3 * i + 2];
+      if (z < unten) unten = z;
+      if (z > oben) oben = z;
+    }
+    if (!(oben >= unten)) { unten = zLo; oben = zHi; }
+    box.mitte.set(Math.max(-halb, Math.min(halb, t.x)), Math.max(-halb, Math.min(halb, t.y)), (unten + oben) / 2);
+    box.halb.set(h, h, Math.max(2, (oben - unten) / 2 + 2));
     box.winkel = 0;
   }
   /* Eigener Knopf mit Dialog (12.11.2026): Öffnen schaltet die Box ein (wie zuletzt innen oder
@@ -4207,7 +4224,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (!p) return;
     if (messArt) messTipp(p);
     // Doppeltipp: um diesen Punkt drehen
-    else if (doppelt) { steuerung.target.copy(p); steuerung.update(); neu = true; }
+    else if (doppelt) { steuerung.target.copy(welt(p)); steuerung.update(); neu = true; }
   });
 
   /* ---------- Desktop: Spalte und Leiste wie in Topovo ----------
@@ -4621,6 +4638,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     steuerung.target.z *= k / ueber;
     ueber = k;
     for (const s of [szene, gebSzene, linienSzene, auflSzene, messSzene]) s.scale.z = k;
+    gebSzene.updateMatrixWorld();         // mit Luftbild auf den Dächern wird nur gebFlaeche gezeichnet, nicht die Szene
     if (gelaende) gelaende.material.uniforms.ueber.value = k;
     if (box.an) boxEbenenSetzen();
     if (regen) regen.szene.scale.z = k;

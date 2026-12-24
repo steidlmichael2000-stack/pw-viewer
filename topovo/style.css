@@ -769,9 +769,19 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 }
 /* Bei offenem Menü steht sie nicht zwischen Suchzeile und Menü */
 .ui:has(> .sheet:not([hidden])) > .radar { display: none; }
+/* Drei Zeilen auf denselben Spalten (11.12.2026, „unsymmetrisch“): oben Uhrzeit und Art, rechts das ×; darunter
+   Abspielen und Regler; ganz unten die Farbskala genau unter dem Regler, „mm/h“ unter dem ×. Vorher reichte die
+   Skala von Rand zu Rand, der Regler nur über die Mitte, und die Uhrzeit drückte ihn nach links. */
+.radar:not([hidden]) { display: grid; grid-template-columns: 32px minmax(0, 1fr) 30px; column-gap: 8px; row-gap: 1px; align-items: center; }
+.radar-zeile, .radar-legende { display: contents; }
+.radar-text { grid-column: 2; grid-row: 1; }
+#radarZu { grid-column: 3; grid-row: 1; margin: -4px 0 -6px; }
+#radarSpiel { grid-column: 1; grid-row: 2; }
+.radar-regler { grid-column: 2; grid-row: 2; }
+.radar-skala { grid-column: 2; grid-row: 3; }
+.radar-einheit { grid-column: 3; grid-row: 3; align-self: end; justify-self: center; }
 
 
-.radar-zeile { display: flex; align-items: center; gap: 8px; }
 .radar-knopf {
   flex: none; width: 30px; height: 30px; padding: 0;
   display: grid; place-items: center;
@@ -794,7 +804,7 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 #radarZu { border-color: transparent; background: none; color: var(--muted-2); }
 #radarZu svg { width: 15px; height: 15px; }
 
-.radar-text { flex: none; width: 6.6em; margin: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.radar-text { margin: 0 0 0 10px; display: flex; align-items: baseline; gap: 8px; line-height: 1.2; min-width: 0; }   /* links bündig mit der Knaufmitte */
 .radar-text b { font-size: .92rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .radar-text small { font-size: .66rem; color: var(--muted); white-space: nowrap; }
 .radar-text.vorhersage small { color: var(--warn); }
@@ -845,8 +855,7 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 .radar-zeit:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
 /* Farbskala in mm/h — die Stufen des Dienstes, je ein gleich breites Feld */
-.radar-legende { display: flex; align-items: flex-end; gap: 6px; margin-top: 5px; }
-.radar-skala { flex: 1; min-width: 0; }
+.radar-skala { min-width: 0; padding: 0 10px; }      /* Skala von Knaufmitte bis Knaufmitte, wie die Marken */
 /* Volle Farben, obwohl die Fläche auf der Karte nur 45 % deckt: Auf dem dunklen
    Grund der Leiste wurden die Stufen mit 45 % trüb und kaum unterscheidbar. Eine
    Fassung wie auf der Karte (45 % auf dem Kartenton, Linie oben) gefiel dem
@@ -1207,9 +1216,6 @@ input[type="range"] { min-width: 0; }
 /* Große Zahl beim Messen; im Live sagt der Zusatz, wohin gemessen wird */
 .mess-zahl small { font-size: .74rem; font-weight: 500; color: var(--muted); }
 
-/* Die laufende Zahl zum Standort steht schwächer als die festen Abschnitte */
-.mess-lbl.mess-live { opacity: .85; font-weight: 500; }
-
 /* A und B im freien Profil: 26 px Griff zum Ziehen, sichtbar nur der Punkt wie
    sonst beim Messen; das Schild steht wie dort 7 px rechts oberhalb */
 .prof-griff { cursor: grab; }
@@ -1396,6 +1402,20 @@ input[type="range"] { min-width: 0; }
 #camSpielerAlter:not(:empty)::after { content: " · "; }
 .cam-pop-bild { display: block; margin: 6px 0 4px; border-radius: var(--r-klein); overflow: hidden; line-height: 0; }
 .cam-pop-bild img { width: 240px; max-width: 100%; height: auto; aspect-ratio: 400 / 224; background: var(--panel-2); }
+
+/* Eigene Fotos (fotos.js): das Bild selbst als Symbol, Rand wie Glas, kein Signalton */
+.foto-marke { border-radius: var(--r-klein); overflow: hidden; background: var(--panel-2);
+  border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, .45); box-sizing: border-box; }
+.foto-marke img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.foto-pop-bild { display: block; width: 240px; height: 180px; background: #000; margin: 6px 0 4px; border-radius: var(--r-klein); overflow: hidden; line-height: 0; }
+.foto-pop-bild img { width: 100%; height: 100%; object-fit: contain; }
+.kml-pop a.foto-weg { display: block; margin-top: 8px; font-size: .74rem; color: var(--muted); }
+.foto-dot { display: grid; place-items: center; }
+.foto-dot img { width: 22px; height: 22px; border-radius: 5px; object-fit: cover; }
+.foto-gross-bild { display: flex; justify-content: center; border-radius: var(--r-klein); overflow: hidden; background: #000; }
+.foto-gross-bild img { display: block; max-width: 100%; max-height: calc(100vh - 150px - var(--sa-oben, 0px) - var(--sa-unten, 0px)); object-fit: contain; }
+.foto-gross .cam-spieler-kasten { width: auto; max-width: min(1200px, 100%); }
+#fotoGrossInfo:empty { display: none; }
 
 /* „Erklärung": klappt die Texte eines Abschnitts auf, zu ist die Vorgabe */
 .erkl-knopf {
@@ -1944,16 +1964,7 @@ input[type="range"] { min-width: 0; }
   pointer-events: none;
 }
 
-/* Auflage DB-Netz. Streckennummer als kleines Schild mit harter Kante, dunkel
-   auf hell wie die Linie; Kilometer etwas kleiner als die der gesuchten Strecke. */
-.ifg-nr {
-  display: block; transform: translate(-50%, -50%);
-  padding: 1px 4px; border: 1px solid #1d2733; border-radius: 2px;
-  background: #ffffff; color: #1d2733;
-  font-size: .66rem; font-weight: 600; line-height: 1.25;
-  font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
-}
-.ifg-km { font-size: .62rem; font-weight: 500; }
+/* Auflage DB-Netz */
 /* Betriebsstelle: 12 px Quadrat, die Schrift rechts daneben mittig auf seiner Höhe */
 .ifg-bs {
   display: block; width: 12px; height: 12px;
@@ -2236,7 +2247,7 @@ input[type="range"] { min-width: 0; }
   .radar:not([hidden]) { top: calc(16px + var(--sa-oben)); bottom: auto; }
   /* Offenes Menü und Anwendungen stören sich hier nicht */
   .menue-offen .bar-ziel, .menue-offen .bar-bottom[data-art="werkzeug"] { display: block; }
-  .ui:has(> .sheet:not([hidden])) > .radar:not([hidden]) { display: block; }
+  .ui:has(> .sheet:not([hidden])) > .radar:not([hidden]) { display: grid; }
 
   /* Knöpfe oben rechts: Standort, Abstecken, Nord */
   .maploc, .mapziel, .north { top: calc(16px + var(--sa-oben)); right: 16px; bottom: auto; }
@@ -2303,19 +2314,6 @@ input[type="range"] { min-width: 0; }
    springt, weil die Ziffern unterschiedlich breit sind, ist hier ein
    Fehler und kein Detail. */
 body { font-variant-numeric: tabular-nums; }
-
-/* Das Strichmaß — große Teilung 48px, kleine 8px. Bei dieser App ist es
-   kein Zierrat, sondern die Kilometrierung selbst. */
-.rule {
-  height: 14px;
-  border-top: 1px solid var(--line);
-  background-image:
-    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 48px),
-    repeating-linear-gradient(90deg, rgba(255,255,255,0.09) 0 1px, transparent 1px 8px);
-  background-size: 100% 13px, 100% 6px;
-  background-position: 0 0, 0 0;
-  background-repeat: no-repeat, no-repeat;
-}
 
 /* Start der Route als Adresse: Feld wie die Suchzeile, Treffer klappen darunter auf */
 #routeStartFeld, .route-stopp-feld {
@@ -2645,7 +2643,6 @@ body { font-variant-numeric: tabular-nums; }
 .lz-tafel .sheet-sec { padding: 10px 0; }
 .lz-tafel .sheet-sec:first-of-type { border-top: 1px solid var(--line); }
 .lz-tafel .sheet-sec > summary + .slider-row { margin-top: 0; }
-.lz-effekte { margin-top: 10px; }
 /* Export (nur in der Leiste am Desktop) */
 .lz-ex-umfang { margin: 12px 0 0; }
 .lz-ex-lauf { margin-top: 10px; }
