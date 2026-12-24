@@ -24,7 +24,7 @@
    wuerden die Nachbar-Apps auf derselben Domain ihren Bestand verlieren.
    ═══════════════════════════════════════════════════════════════════════ */
 
-const VERSION = 'v6';
+const VERSION = 'v7';
 const CACHE = `pwviewer-${VERSION}`;
 
 const SHELL = [

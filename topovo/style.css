@@ -10,8 +10,11 @@
   /* Gewählte und gefüllte Knöpfe „Ton in Ton“ (11.11.2026, aus fünf Entwürfen gewählt): Fläche nur
      getönt, feiner Rand und Schrift in der Signalfarbe. Vorher voll gefüllt, dann mit Verlauf — beides
      wirkte im Dunkeln billig. Hängt an --accent und folgt der Farbwahl von selbst. */
-  --accent-flaeche: color-mix(in srgb, var(--accent) 22%, transparent);
-  --accent-ring: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+  /* Der Ton der Flächen und Linien; bleibt, wenn die Schrift auf dem Glas heller wird (data-lesen) */
+  --accent-ton: var(--accent);
+  --warn-ton: var(--warn);
+  --accent-flaeche: color-mix(in srgb, var(--accent-ton) 22%, transparent);
+  --accent-ring: inset 0 0 0 1px color-mix(in srgb, var(--accent-ton) 60%, transparent);
   /* Messwerk · Nacht. Die Signalfarbe steht hier nur als Rückfallwert:
      gesetzt wird sie aus PALETTEN in app.js als Inline-Wert auf <html>,
      weil sie je Thema einen eigenen Ton braucht und umschaltbar ist.
@@ -64,8 +67,8 @@
 }
 
 html[data-theme="light"] {
-  --accent-flaeche: color-mix(in srgb, var(--accent) 13%, transparent);
-  --accent-ring: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  --accent-flaeche: color-mix(in srgb, var(--accent-ton) 13%, transparent);
+  --accent-ring: inset 0 0 0 1px color-mix(in srgb, var(--accent-ton) 45%, transparent);
   --bg: #eef1f5;
   --glass: rgba(250, 251, 253, .5);
   --glass-dicht: rgba(250, 251, 253, .66);
@@ -86,8 +89,8 @@ html[data-theme="light"] {
 
 @media (prefers-color-scheme: light) {
   html:not([data-theme="dark"]) {
-    --accent-flaeche: color-mix(in srgb, var(--accent) 13%, transparent);
-    --accent-ring: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+    --accent-flaeche: color-mix(in srgb, var(--accent-ton) 13%, transparent);
+    --accent-ring: inset 0 0 0 1px color-mix(in srgb, var(--accent-ton) 45%, transparent);
     --bg: #eef1f5;
     --glass: rgba(250, 251, 253, .5);
     --glass-dicht: rgba(250, 251, 253, .66);
@@ -105,6 +108,45 @@ html[data-theme="light"] {
     --shadow: inset 0 1px 0 rgba(255, 255, 255, .85), inset 0 0 0 .5px rgba(25, 35, 50, .06),
               0 8px 26px rgba(25, 35, 50, .16);
   }
+}
+
+/* Lesbarkeit: Oberfläche und Kartengrund passen nicht zusammen (24.12.2026)
+   Dunkles Glas über der hellen Karte wird mittelgrau — grauer Nebentext stand darauf nur bei 1,8 : 1,
+   blaue Schrift bei 2,1. Das Glas bleibt so durchscheinend wie überall (dichter war nicht gewünscht);
+   stattdessen dimmt es, was darunter liegt, und die Schrift ist einen Ton heller. Über Luftbild und Relief
+   (mittlere Helligkeit) bleibt das dunkle Glas, wie es ist, nur die Schrift ändert sich. Umgekehrt genauso:
+   helles Glas über der dunklen Karte, dem Luftbild und dem Relief hellt auf, was darunter liegt.
+   data-lesen setzt lesenSetzen (app.js): nacht|tag = Oberfläche, karte|bild|dunkel = Grund. Es gilt nur
+   für das Glas über der Karte — Marken und Linien in der Karte und die Laseransicht mit ihrem eigenen
+   dunklen Grund behalten die normalen Töne. */
+html[data-lesen^="nacht"] {
+  --l-accent: color-mix(in srgb, var(--accent) 48%, #fff);
+  --l-flaeche: color-mix(in srgb, var(--accent) 16%, transparent);
+  --l-warn: color-mix(in srgb, var(--warn) 70%, #fff);
+  --l-ok: color-mix(in srgb, var(--ok) 65%, #fff);
+  --l-bad: color-mix(in srgb, var(--bad) 60%, #fff);
+  --l-muted: #c3c8d4; --l-muted-2: rgba(255, 255, 255, .72);
+  --l-blur: var(--blur);
+}
+html[data-lesen="nacht-karte"] { --l-blur: blur(28px) saturate(170%) brightness(.7); }
+/* ©-Kasten und Quellentext haben keine Unschärfe — dort nur dimmen */
+html[data-lesen="nacht-karte"] :is(.quellen-kasten, .quellen .leaflet-control-attribution) { -webkit-backdrop-filter: brightness(.65); backdrop-filter: brightness(.65); }
+html[data-lesen^="tag"] {
+  --l-accent: color-mix(in srgb, var(--accent) 66%, #000);
+  --l-flaeche: color-mix(in srgb, var(--accent) 13%, transparent);
+  --l-warn: color-mix(in srgb, var(--warn) 54%, #000);
+  --l-ok: color-mix(in srgb, var(--ok) 56%, #000);
+  --l-bad: color-mix(in srgb, var(--bad) 75%, #000);
+  --l-muted: #36404a; --l-muted-2: #4a5561;
+  --l-blur: blur(28px) saturate(170%) contrast(.8) brightness(1.25);
+}
+html[data-lesen="tag-dunkel"] { --l-blur: blur(28px) saturate(140%) contrast(.5) brightness(1.5); }
+html[data-lesen^="tag"] :is(.quellen-kasten, .quellen .leaflet-control-attribution) { -webkit-backdrop-filter: contrast(.5) brightness(1.5); backdrop-filter: contrast(.5) brightness(1.5); }
+html[data-lesen] :is(.ui, .north, .maploc, .mapmess, .mapziel, .maplaser, .mapkreis, .mess-menue, .werkzeuge,
+    .werkzeug-mess-menue, .kartenstil-wahl, .tour-angebot, .leaflet-popup, .cam-marke) {
+  --accent: var(--l-accent); --accent-flaeche: var(--l-flaeche);
+  --warn: var(--l-warn); --ok: var(--l-ok); --bad: var(--l-bad);
+  --muted: var(--l-muted); --muted-2: var(--l-muted-2); --blur: var(--l-blur);
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -202,7 +244,7 @@ body {
 .bar-bottom, .bar-ziel { order: 2; }
 #hoehenLeiste[hidden] + #ziel[hidden] + #bottom[hidden] + .quellen { margin-bottom: calc(6px + var(--sa-unten)); }
 /* Bei offenem Menü treten die Leisten zurück (openSheet) — wie ohne Leiste */
-.menue-offen .bar-bottom, .menue-offen .bar-ziel { display: none; }
+.menue-offen .bar-bottom, .menue-offen .bar-ziel { display: none; }     /* Ausblenden: „Aufklappen“ */
 .menue-offen .quellen { margin-bottom: calc(6px + var(--sa-unten)); }
 .ui > .quellen { pointer-events: none; }
 .quellen-kasten, .quellen-text { pointer-events: auto; }
@@ -231,7 +273,7 @@ body {
 /* Aufgeklappt wie ein eingeschalteter Knopf; padding-box, damit die Tönung
    nicht auch unter dem Trennstrich liegt und der doppelt deckt */
 .quellen-knopf[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: color-mix(in srgb, var(--accent-ton) 20%, transparent);
   background-clip: padding-box;
 }
 
@@ -307,7 +349,7 @@ body {
 /* Eingeschaltet bleibt der Knopf aus Glas, nur leicht getönt, das Zeichen in der
    Farbe — wie der Standortknopf bei Apple Karten. Als volle Fläche stand die
    Lichtkante des Glases als heller Ring auf dem dunklen Blau. */
-.maploc.is-on { color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--glass)); }
+.maploc.is-on { color: var(--accent); background: color-mix(in srgb, var(--accent-ton) 22%, var(--glass)); }
 .maploc.busy { opacity: .6; }
 .maploc.busy svg .ring { stroke-dasharray: 6 5; }
 
@@ -326,7 +368,7 @@ body {
   cursor: pointer;
 }
 .mapmess svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linejoin: round; stroke-linecap: round; }
-.mapmess.is-on, .mapmess[aria-expanded="true"] { color: var(--warn); background: color-mix(in srgb, var(--warn) 22%, var(--glass)); }
+.mapmess.is-on, .mapmess[aria-expanded="true"] { color: var(--warn); background: color-mix(in srgb, var(--warn-ton) 22%, var(--glass)); }
 
 /* Messmenü — links neben dem Messknopf, Unterkante auf dessen Unterkante */
 .mess-menue {
@@ -346,7 +388,7 @@ body {
   background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
 }
 .mess-menue button:first-child { border-top: 0; }
-.mess-menue button:active { background: color-mix(in srgb, var(--warn) 13%, transparent); }
+.mess-menue button:active { background: color-mix(in srgb, var(--warn-ton) 13%, transparent); }
 .mess-menue svg { flex: none; width: 20px; height: 20px; fill: none; stroke: var(--warn); stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 .mess-menue svg .voll { fill: var(--warn); stroke: none; }
 .mess-menue b { display: block; font-size: .9rem; font-weight: 500; }
@@ -369,7 +411,7 @@ body {
   cursor: pointer;
 }
 .mapziel svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
-.mapziel.is-on { color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--glass)); }
+.mapziel.is-on { color: var(--accent); background: color-mix(in srgb, var(--accent-ton) 22%, var(--glass)); }
 .mapziel:not([hidden]) ~ .north { bottom: calc(var(--grund) + 192px + var(--sa-unten)); }
 
 /* Handy und Tablet (02.12.2026, so gewünscht): Nord oben rechts unter der Suchzeile wie der
@@ -421,7 +463,7 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 /* + wie − als Kreis, beim Darüberfahren über die Zeile hervorgehoben (die ganze Zeile nimmt dazu) */
 .schnell-zeile:not(.drin) .schnell-zeichen { display: grid; place-items: center; width: 36px; height: 36px; margin: -4px 0;
   border-radius: 50%; font-size: 1.3rem; }
-.schnell-zeile:not(.drin):hover .schnell-zeichen { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.schnell-zeile:not(.drin):hover .schnell-zeichen { background: color-mix(in srgb, var(--accent-ton) 15%, transparent); }
 .schnell-griff-knopf { display: grid; place-items: center; width: 36px; height: 36px; margin: -4px -6px -4px 0; padding: 0;
   border: 0; border-radius: 50%; background: none; cursor: grab; touch-action: none; }
 .schnell-griff-knopf:hover { background: var(--panel-2); }
@@ -480,7 +522,7 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); cursor: pointer;
 }
 .mapkreis [data-ik]::before { width: 21px; height: 21px; margin: 0; }
-.mapkreis.is-on { color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--glass)); }
+.mapkreis.is-on { color: var(--accent); background: color-mix(in srgb, var(--accent-ton) 22%, var(--glass)); }
 /* Handy quer: Die Suche steht schmal in der Mitte, Nord daneben im Eck */
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1009px) {
   .north, .mapziel:not([hidden]) ~ .north,
@@ -504,7 +546,7 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 }
 .maplaser svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
 .maplaser svg .voll { fill: currentColor; stroke: none; }
-.maplaser.is-on { color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--glass)); }
+.maplaser.is-on { color: var(--accent); background: color-mix(in srgb, var(--accent-ton) 22%, var(--glass)); }
 
 /* ---------- Große Bildschirme: ©-Kasten und Knöpfe in die Ecken ----------
    Neben der 640 px breiten Bedienspalte ist dann Platz. Der ©-Kasten steht
@@ -592,7 +634,12 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 
 .qrow { display: flex; align-items: center; gap: 4px; }
 /* Menü offen am Handy: Überschrift statt Suche, der Menüknopf als × (wie der Routenkopf, der die Suche ersetzt) */
-.q-menue, .more .more-zu { display: none; }
+.q-menue { display: none; }
+/* Regler und × liegen übereinander und blenden mit einer Achteldrehung ineinander (24.12.2026) */
+.more svg { grid-area: 1 / 1; transition: opacity .18s, rotate .26s var(--auf), scale .26s var(--auf); }
+.more .more-zu { opacity: 0; rotate: -45deg; scale: .8; }
+.menue-offen .more .more-regler { opacity: 0; rotate: 45deg; scale: .8; }
+.menue-offen .more .more-zu { opacity: 1; rotate: 0deg; scale: 1; }
 @media (max-width: 1009.98px) {
   .menue-offen .qrow :is(#qGo, #q, #qClear) { display: none; }
   .menue-offen .search .detail { display: none; }
@@ -600,8 +647,6 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
     display: block; flex: 1 1 auto; margin: 0; padding: 11px 2px 11px 12px;
     font-size: 1.06rem; font-weight: 500; color: var(--text);
   }
-  .menue-offen .more .more-regler { display: none; }
-  .menue-offen .more .more-zu { display: block; }
   .menue-offen .more.is-on { color: var(--muted); }
 }
 
@@ -705,7 +750,7 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 .progress {
   height: 2px; margin: 0 6px 4px;
   border-radius: var(--r-knopf); overflow: hidden;
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent-ton) 22%, transparent);
 }
 .progress::after {
   content: ""; display: block; height: 100%; width: 40%;
@@ -768,7 +813,7 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
 }
 /* Bei offenem Menü steht sie nicht zwischen Suchzeile und Menü */
-.ui:has(> .sheet:not([hidden])) > .radar { display: none; }
+.ui:has(> .sheet:not([hidden])) > .radar { display: none; transition: none; }   /* macht dem Menü sofort Platz */
 /* Drei Zeilen auf denselben Spalten (11.12.2026, „unsymmetrisch“): oben Uhrzeit und Art, rechts das ×; darunter
    Abspielen und Regler; ganz unten die Farbskala genau unter dem Regler, „mm/h“ unter dem ×. Vorher reichte die
    Skala von Rand zu Rand, der Regler nur über die Mitte, und die Uhrzeit drückte ihn nach links. */
@@ -933,7 +978,7 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
    blossen Ueberfahren mit der Maus unterscheiden, sonst weiss man nach einem
    Tastendruck nicht, wo man steht. */
 .suggest-item.aktiv {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--accent-ton) 16%, transparent);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
@@ -977,12 +1022,18 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
   width: 7px; height: 7px; margin: 0 4px 0 auto;
   border-right: 1.6px solid var(--muted-2); border-bottom: 1.6px solid var(--muted-2);
   transform: translateY(-3px) rotate(45deg);
-  transition: transform .15s;
+  transition: transform .26s var(--auf);
 }
+.sheet-sec > summary { transition: margin-bottom .26s var(--auf); }
 .sheet-sec[open] > summary::after { transform: translateY(3px) rotate(-135deg); }
 .sheet-sec[open] > summary { margin-bottom: 9px; }
 .sheet-sec[open] > summary h2 { color: var(--text); }
-.sheet-sec > summary:hover h2 { color: var(--text); }
+/* Nur mit Maus: Am Handy blieb die Überschrift nach dem Zuklappen hell stehen */
+@media (hover: hover) {
+  .sheet-sec > summary:hover h2 { color: var(--text); }
+  .sheet-sec > summary:hover .sec-ikon { stroke: var(--text); }
+  .sheet-sec > summary:hover .sec-ikon .voll { fill: var(--text); }
+}
 
 /* Symbol je Abschnitt, in derselben Farbe wie die Überschrift daneben */
 .sec-ikon {
@@ -993,8 +1044,6 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 .sec-ikon .voll { fill: var(--muted); stroke: none; }
 .sheet-sec[open] > summary .sec-ikon { stroke: var(--text); }
 .sheet-sec[open] > summary .sec-ikon .voll { fill: var(--text); }
-.sheet-sec > summary:hover .sec-ikon { stroke: var(--text); }
-.sheet-sec > summary:hover .sec-ikon .voll { fill: var(--text); }
 
 .stack { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .stack input {
@@ -1325,7 +1374,7 @@ input[type="range"] { min-width: 0; }
   padding: 7px 10px; border-radius: var(--r-knopf); text-align: left; cursor: pointer;
   font: inherit; font-size: .8rem; font-weight: 500;
   border: 1px solid transparent;
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: color-mix(in srgb, var(--accent-ton) 20%, transparent);
   background-clip: padding-box;
   color: var(--accent);
 }
@@ -1344,8 +1393,9 @@ input[type="range"] { min-width: 0; }
 .merk-pin {
   width: 18px; height: 18px; border-radius: 50%;
   border: 3px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent-ton) 22%, transparent);
   box-shadow: 0 0 0 2px rgba(0, 0, 0, .35);
+  animation: aufsetzen .24s var(--auf);
 }
 
 /* Wetter: drei Werte nebeneinander, groß und mit gleich breiten Ziffern */
@@ -1492,7 +1542,7 @@ input[type="range"] { min-width: 0; }
 /* background-color, nicht background: Die Kurzform setzt background-clip
    stillschweigend auf border-box zurück, und der Rahmen deckte wieder doppelt. */
 .tag.ok { color: var(--ok); border-color: transparent; background-color: color-mix(in srgb, var(--ok) 14%, transparent); }
-.tag.warn { color: var(--warn); border-color: transparent; background-color: color-mix(in srgb, var(--warn) 14%, transparent); }
+.tag.warn { color: var(--warn); border-color: transparent; background-color: color-mix(in srgb, var(--warn-ton) 14%, transparent); }
 .tag.bad { color: var(--bad); border-color: transparent; background-color: color-mix(in srgb, var(--bad) 14%, transparent); }
 
 .bb-coord {
@@ -1512,7 +1562,7 @@ input[type="range"] { min-width: 0; }
   padding: 10px 13px; border-radius: var(--r-knopf); text-align: left; cursor: pointer;
   font: inherit; font-size: .88rem; font-weight: 500;
   border: 1px solid transparent;
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: color-mix(in srgb, var(--accent-ton) 20%, transparent);
   background-clip: padding-box;
   color: var(--accent);
 }
@@ -1570,7 +1620,7 @@ input[type="range"] { min-width: 0; }
 .pick { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 10px; }
 .pick button {
   flex: 1 1 auto; padding: 8px 14px; border-radius: var(--r-knopf);
-  border: 1px solid transparent; background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border: 1px solid transparent; background: color-mix(in srgb, var(--accent-ton) 20%, transparent);
   color: var(--accent); font: inherit; font-size: .92rem; font-weight: 500; cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
@@ -1598,7 +1648,7 @@ input[type="range"] { min-width: 0; }
    Tönung soll nicht unter dem Trennstrich liegen, der sonst doppelt deckte. */
 .tour-start {
   font-weight: 600;
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: color-mix(in srgb, var(--accent-ton) 20%, transparent);
   background-clip: padding-box;
 }
 
@@ -1652,7 +1702,7 @@ input[type="range"] { min-width: 0; }
 .tour-angebot {
   position: fixed; z-index: 650; width: min(300px, calc(100vw - 20px));
   padding: 11px 12px;
-  background: var(--glass); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--glass); border: 1px solid color-mix(in srgb, var(--accent-ton) 55%, transparent);
   border-radius: var(--r); box-shadow: var(--shadow);
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
 }
@@ -1660,7 +1710,7 @@ input[type="range"] { min-width: 0; }
 .tour-angebot-zeichen {
   display: inline-grid; place-items: center; width: 17px; height: 17px;
   border-radius: var(--r-klein); font-weight: 600; color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: color-mix(in srgb, var(--accent-ton) 20%, transparent);
 }
 .tour-angebot .tour-fuss { justify-content: flex-end; }
 /* Der Datensatz im Tour-Angebot: kleiner und gedämpft, er ist Beigabe, nicht Frage */
@@ -1689,6 +1739,17 @@ input[type="range"] { min-width: 0; }
 .prof-art button:first-child { border-radius: var(--r-knopf) 0 0 var(--r-knopf); }
 .prof-art button:last-child { border-radius: 0 var(--r-knopf) var(--r-knopf) 0; }
 .prof-art button.is-on { background: var(--accent-flaeche); color: var(--accent-ink); }
+/* Beim Umschalten gleitet die Markierung vom anderen Knopf herüber (24.12.2026). Die Leiste wird dabei neu gebaut,
+ * auch mehrmals (Gelände kommt an) — --seit setzt die Bewegung dort fort, wo sie war (profLeiste). Danach nimmt
+ * profLeiste die Klasse weg, und es gilt die Regel darüber. */
+.prof-art.gleitet button.is-on { position: relative; isolation: isolate; background: none; box-shadow: none; }
+.prof-art.gleitet button.is-on::before {
+  content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit;
+  background: var(--accent-flaeche); box-shadow: var(--accent-ring);
+  animation: gleiten .26s var(--auf) var(--seit, 0s) both;
+}
+.prof-art.gleitet button:first-child { --her: 100%; }
+@keyframes gleiten { from { transform: translateX(var(--her, -100%)); } }
 /* Teilen als PDF, rechts im Kopf vor dem Schließkreuz */
 .prof-teilen {
   flex: none; align-self: center; margin-left: auto; width: 30px; height: 26px;
@@ -1704,7 +1765,7 @@ input[type="range"] { min-width: 0; }
 }
 .prof-pdf button {
   padding: 5px 10px; border: 1px solid transparent; border-radius: var(--r-knopf);
-  background: color-mix(in srgb, var(--accent) 20%, transparent); background-clip: padding-box;
+  background: color-mix(in srgb, var(--accent-ton) 20%, transparent); background-clip: padding-box;
   color: var(--accent); font: inherit; font-weight: 500; cursor: pointer;
 }
 .prof-pdf .prof-pdf-zu { margin-left: auto; border-color: transparent; background: var(--panel-2); color: var(--muted); }
@@ -1739,7 +1800,7 @@ input[type="range"] { min-width: 0; }
 .tag.prof-versatz {
   font-family: inherit; cursor: pointer; font-variant-numeric: tabular-nums;
   color: var(--accent); border-color: transparent;
-  background-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  background-color: color-mix(in srgb, var(--accent-ton) 20%, transparent);
 }
 /* −10 −5 −1 +1 +5 +10: sechs gleich breite Knöpfe, mittig ein Spalt zwischen zurück und vor */
 .prof-sprung {
@@ -1752,14 +1813,14 @@ input[type="range"] { min-width: 0; }
   font: inherit; font-size: .84rem; font-weight: 500; font-variant-numeric: tabular-nums;
   touch-action: manipulation;          /* zwei schnelle Tipps sind zwei Sprünge, kein Zoom */
 }
-.prof-sprung button:active { background: color-mix(in srgb, var(--warn) 18%, var(--panel-2)); }
+.prof-sprung button:active { background: color-mix(in srgb, var(--warn-ton) 18%, var(--panel-2)); }
 
 /* Wischen im Diagramm führt den Zeiger, statt die Seite zu verschieben */
 /* Ladebalken unter „Gelände wird geladen": skaliert statt breiter, damit er
  * ohne Umbruch der Leiste mitläuft */
 .prof-balken { height: 4px; margin-top: 8px; border-radius: 2px; overflow: hidden; background: var(--panel-2); }
 .prof-balken i {
-  display: block; height: 100%; background: var(--warn);
+  display: block; height: 100%; background: var(--warn-ton);
   transform: scaleX(0); transform-origin: left center; transition: transform .25s linear;
 }
 .prof-bild { margin-top: 6px; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -1769,9 +1830,9 @@ input[type="range"] { min-width: 0; }
 /* Fläche unter dem Gelände blendet nach unten aus (Verlauf #profVerlauf in profBildSetzen).
    Nur in der App — das PDF füllt weiter flach. */
 .prof-bild .flaeche { fill: url(#profVerlauf); }
-.prof-bild .v-oben { stop-color: var(--warn); stop-opacity: .5; }
-.prof-bild .v-unten { stop-color: var(--warn); stop-opacity: 0; }
-.prof-bild .dgm { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-linejoin: round; }
+.prof-bild .v-oben { stop-color: var(--warn-ton); stop-opacity: .5; }
+.prof-bild .v-unten { stop-color: var(--warn-ton); stop-opacity: 0; }
+.prof-bild .dgm { fill: none; stroke: var(--warn-ton); stroke-width: 1.6; stroke-linejoin: round; }
 /* Gebäude (LoD2): deckende graue Blöcke, Gelände und Oberfläche laufen darüber */
 .prof-bild .geb { fill: color-mix(in srgb, var(--muted) 45%, var(--bg)); stroke: var(--text); stroke-width: .8; stroke-linejoin: miter; }
 .prof-dom.prof-geb::before { height: 8px; width: 12px; background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border: 1px solid var(--text); }
@@ -1781,7 +1842,7 @@ input[type="range"] { min-width: 0; }
 /* Fadenkreuz: senkrecht durchgezogen, waagrecht gestrichelt bis an die Höhenachse */
 .prof-bild .zeiger path { fill: none; stroke: var(--text); stroke-width: 1; }
 .prof-bild .zeiger .waag { stroke-dasharray: 3 2; }
-.prof-bild .zeiger circle { fill: var(--warn); stroke: var(--bg); stroke-width: 1.5; }
+.prof-bild .zeiger circle { fill: var(--warn-ton); stroke: var(--bg); stroke-width: 1.5; }
 /* Die Zahl steht auf einem kleinen Schild (Maße aus profZeigerSetzen), damit sie
    über Gitter und Fläche lesbar bleibt — bis November 2026 mit dunkler Kontur */
 .prof-bild .zeiger .schild { fill: color-mix(in srgb, var(--text) 16%, var(--bg)); }
@@ -1814,7 +1875,7 @@ input[type="range"] { min-width: 0; }
 .prof-dom small { margin-left: auto; padding-left: 6px; font-size: .68rem; color: var(--muted-2); font-variant-numeric: tabular-nums; }
 .prof-dom.is-on {
   color: var(--text); border-color: transparent;
-  background-color: color-mix(in srgb, var(--accent) 30%, var(--panel-2));
+  background-color: color-mix(in srgb, var(--accent-ton) 30%, var(--panel-2));
 }
 /* Regler über die festen Stufen: Striche wie auf einem Maßstab, runder Knauf */
 .prof-weite { --d: 20px; grid-column: 2; position: relative; display: block; height: 26px; }
@@ -1931,7 +1992,7 @@ input[type="range"] { min-width: 0; }
 }
 .ab-zeile:hover, .ab-zeile:focus-visible { background: var(--panel-2); }
 .ab-zeile.is-on {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: color-mix(in srgb, var(--accent-ton) 20%, transparent);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .ab-zeile.war .ab-txt b { color: var(--muted); font-weight: 500; }
@@ -2082,7 +2143,7 @@ input[type="range"] { min-width: 0; }
    Fenster und Werkzeugleisten gleiten beim Erscheinen kurz herein. Als Animation
    statt Übergang: Sie startet jedes Mal neu, wenn hidden wegfällt. Nur Lage und
    Deckkraft — die Höhe bleibt, sonst rechnete updateBH die Knopfsäule falsch.
-   Zu geht es ohne Animation: Wer schließt, will die Karte gleich sehen.
+   Zu geht es halb so lang (seit 24.12.2026, vorher sofort): siehe „Zu“ weiter unten.
    Die Kurve läuft schnell los und setzt weich auf (ease-out nach Emil Kowalski). */
 :root { --auf: cubic-bezier(.23, 1, .32, 1); }
 @keyframes von-oben  { from { opacity: 0; transform: translateY(-8px); } }
@@ -2097,6 +2158,61 @@ input[type="range"] { min-width: 0; }
 /* Inhalt eines aufgeklappten Menüabschnitts */
 .sheet-sec[open] > :not(summary) { animation: von-oben .24s var(--auf); }
 .tour-angebot { animation: von-unten .3s var(--auf); }
+/* Sprechblase: wächst aus ihrer Spitze. Der Punkt darunter setzt von oben auf (.merk-pin) */
+.leaflet-popup-content-wrapper { transform-origin: 50% calc(100% + 10px); animation: aus-punkt .24s var(--auf); }
+@keyframes aus-punkt { from { opacity: 0; transform: scale(.9); } }
+@keyframes aufsetzen { from { opacity: 0; transform: translateY(-12px); } }
+
+/* Drücken: Jeder Knopf gibt sofort nach und federt beim Loslassen zurück; Farben wechseln weich statt hart.
+   scale statt transform, weil manche Knöpfe schon ein transform tragen. Zeilen über die ganze Breite, Griffe zum
+   Ziehen und Segmente bleiben stehen — dort zeigt die Tönung den Druck. */
+button { transition: scale .24s var(--auf), color .18s, background-color .18s, box-shadow .18s; }
+:is(a.kml-km, .bb-actions a) { transition: scale .24s var(--auf); }
+:is(button:not(:disabled), a.kml-km, .bb-actions a):active { scale: .96; transition-duration: .07s; }
+:is(.refine, .seg > .seg-btn:only-child, .bb-actions > :only-child, .kml-km:not(.kml-raster *)):active { scale: .98; }
+button:is(.maploc, .mapmess, .mapziel, .maplaser, .mapkreis, .north, .werkzeug-mess, .lz-knopf, .radar-knopf,
+    .more, .qgo, .qclear, .bb-close, .bb-hilfe, .bb-eck, .tour-zu, .live-zu, .prof-teilen, .kml-ic):active { scale: .88; }
+button:is(.mess-menue *, .prof-art *, .suggest-item, .fac-item, .ab-zeile, .rk-zeile, .schnell-zeile, .schnell-griff-knopf,
+    .laser-geraet-name, .live-teil, .leiste-griff, .quellen-knopf):active { scale: none; }
+
+/* Zu: kurz und in die Richtung zurück, aus der das Fenster kam. display wechselt erst am Ende (allow-discrete);
+   ältere Browser schließen wie früher sofort. Schon während des Ausblendens zählt das Fenster nicht mehr: hidden
+   steht, updateBH rechnet ohne es, Tipps gehen durch auf die Karte. Damit nichts nachrutscht, steht es solange
+   außerhalb des Flusses fest an seinem Platz — das Menü über --zu-top/--zu-hoch aus closeSheet, die Leisten auf
+   ihrer Grundlinie. Ab 1010 px stehen Menü und Ergebnis in der Leiste links; dort wechselt der Inhalt sofort. */
+.mess-menue, .kartenstil-wahl, .radar, .bar-ziel { transition: opacity .14s ease-in, transform .14s ease-in, display .14s allow-discrete; }
+:is(.mess-menue, .kartenstil-wahl, .radar, .bar-ziel)[hidden] { opacity: 0; pointer-events: none; }
+.radar[hidden] { transform: translateY(-8px); }
+.bar-ziel[hidden] { transform: translateY(14px); }
+.mess-menue[hidden] { transform-origin: right bottom; transform: translateX(8px) scale(.96); }
+.kartenstil-wahl { transform-origin: right bottom; }
+.kartenstil-wahl[hidden] { transform: translateX(8px) scale(.96); }
+.kartenstil-wahl:not([hidden]) { animation: vom-knopf .22s var(--auf); }
+@media (max-width: 1009.98px) {
+  .sheet, .bar-bottom { transition: opacity .14s ease-in, transform .14s ease-in, display .14s allow-discrete; }
+  .sheet[hidden], .bar-bottom[hidden], .menue-offen .bar-bottom {
+    position: absolute; left: 0; right: 0; opacity: 0; pointer-events: none;
+  }
+  .sheet[hidden] { top: var(--zu-top, 0); height: var(--zu-hoch, auto); margin-top: 0; transform: translateY(-8px); }
+  .bar-bottom[hidden], .menue-offen .bar-bottom { bottom: 0; transform: translateY(14px); }
+  .menue-offen .bar-ziel { transition: none; }
+  .bar-ziel[hidden] { position: absolute; left: 0; right: 0; bottom: calc(var(--bh) + var(--sa-unten)); margin-bottom: 0; }
+}
+
+/* Menüabschnitte klappen am Handy in der Höhe auf und zu. Nicht während der Tour: Sie misst die Lage gleich.
+   Ohne ::details-content (ältere Browser) bleibt es beim Hereingleiten des Inhalts oben. */
+@supports selector(::details-content) {
+  @media (max-width: 1009.98px) {
+    .sheet-sec { interpolate-size: allow-keywords; }
+    .sheet-sec[open] > :not(summary) { animation: none; }
+    .sheet-sec::details-content {
+      height: 0; overflow: clip; overflow-clip-margin: 6px; opacity: 0;
+      transition: height .26s var(--auf), opacity .2s, content-visibility .26s allow-discrete;
+    }
+    .sheet-sec[open]::details-content { height: auto; opacity: 1; }
+    body:has(#tour:not([hidden])) .sheet-sec::details-content { transition: none; }
+  }
+}
 
 /* ---------- Desktop und Tablet quer: Symbolspalte, feste Leiste, Anwendungen unten ----------
    Ab 1010 px Fensterbreite, entschieden nur nach der Breite — ein Tablet quer
@@ -2172,6 +2288,8 @@ input[type="range"] { min-width: 0; }
      nicht auf .ui selbst, sonst würden die festen Anwendungen darin an der
      Leiste statt am Fenster ausgerichtet. */
   .ui { left: var(--schiene); right: auto; width: var(--seite); padding-bottom: 40px; }
+  /* Die Leiste ist ohnehin dichter als das schwebende Glas und braucht weniger Nachhilfe (data-lesen) */
+  html[data-lesen="nacht-karte"] .schiene, html[data-lesen="nacht-karte"] .ui::before { --blur: blur(28px) saturate(170%) brightness(.85); }
   .ui::before {
     content: ""; position: fixed; z-index: -1; top: 0; bottom: 0; left: var(--schiene); width: var(--seite);
     background: var(--glass-dicht); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
@@ -2224,6 +2342,8 @@ input[type="range"] { min-width: 0; }
   }
   .quellen-kasten .quellen-mass { margin-left: auto; }
   .quellen-kasten .quellen-knopf { width: 32px; height: 28px; }
+  /* In der Leiste liegen Kasten und Quellentext auf deren Glas — nichts nachzudimmen (data-lesen) */
+  html[data-lesen] body:not(.leiste-zu) :is(.quellen-kasten, .quellen .leaflet-control-attribution) { -webkit-backdrop-filter: none; backdrop-filter: none; }
   .leiste-zu .quellen-kasten .quellen-knopf { width: 21px; height: 20px; }
   .leiste-zu .quellen-kasten { width: auto; height: 22px; bottom: 6px; background: var(--glass); }
   .leiste-zu .quellen-kasten .quellen-mass { margin-left: 0; }
@@ -2237,14 +2357,15 @@ input[type="range"] { min-width: 0; }
   .sheet[data-nur] > .sheet-sec > summary::after { display: none; }
 
   /* Anwendungen unten mittig über der Karte, zwischen Leiste und Knöpfen rechts */
-  .live:not([hidden]), .radar:not([hidden]), .bar-ziel:not([hidden]),
+  /* .x.x statt :not([hidden]): gleiches Gewicht, gilt aber auch, während sie ausblenden */
+  .live.live, .radar.radar, .bar-ziel.bar-ziel,
   .bar-bottom[data-art="werkzeug"]:not([hidden]) {
     position: fixed; left: calc(var(--links) + 16px); right: calc(16px + var(--werkzeug-b) + 16px); bottom: var(--unten, 16px);
     width: auto; max-width: 640px; margin: 0 auto;
   }
   /* Das Regenradar oben mittig (03.11.2026): Es läuft neben den Werkzeugen her
      und kam ihnen unten im Stapel in die Quere */
-  .radar:not([hidden]) { top: calc(16px + var(--sa-oben)); bottom: auto; }
+  .radar.radar { top: calc(16px + var(--sa-oben)); bottom: auto; }
   /* Offenes Menü und Anwendungen stören sich hier nicht */
   .menue-offen .bar-ziel, .menue-offen .bar-bottom[data-art="werkzeug"] { display: block; }
   .ui:has(> .sheet:not([hidden])) > .radar:not([hidden]) { display: grid; }
@@ -2268,7 +2389,7 @@ input[type="range"] { min-width: 0; }
   }
   .werkzeuge .werkzeug-mess:hover { color: var(--text); }
   .werkzeuge .werkzeug-mess[aria-expanded="true"] { color: var(--text); }
-  .werkzeuge .werkzeug-mess.is-on { color: var(--warn); background: color-mix(in srgb, var(--warn) 22%, var(--glass)); }
+  .werkzeuge .werkzeug-mess.is-on { color: var(--warn); background: color-mix(in srgb, var(--warn-ton) 22%, var(--glass)); }
   /* Ausgeklappt: je eine Pille aus Glas mit Name und Symbol, rechts bündig mit dem
      Messknopf, das Symbol genau über seiner Mitte (06.11.2026: ein eckiger Block und
      getrennte Namensschilder sahen beide nicht gut aus) */
@@ -2290,16 +2411,25 @@ input[type="range"] { min-width: 0; }
   .werkzeuge svg, .werkzeug-mess-menue svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
   .werkzeug-mess-menue svg .voll { fill: currentColor; stroke: none; }
   .werkzeug-mess-menue button:hover { color: var(--text); }
-  .werkzeug-mess-menue button.is-on { color: var(--warn); background: color-mix(in srgb, var(--warn) 22%, var(--glass)); }
-  .werkzeug-mess-menue[hidden] { display: none; }
+  .werkzeug-mess-menue button.is-on { color: var(--warn); background: color-mix(in srgb, var(--warn-ton) 22%, var(--glass)); }
+  .werkzeug-mess-menue[hidden] { display: none; pointer-events: none; }
+  /* Zu: je Pille — auf dem Behälter nähme die Deckkraft ihnen die Unschärfe */
+  .werkzeug-mess-menue { transition: display .14s allow-discrete; }
+  .werkzeug-mess-menue > * { transition: opacity .14s ease-in, transform .14s ease-in, scale .24s var(--auf), color .18s; }
+  .werkzeug-mess-menue[hidden] > * { opacity: 0; transform: translateY(8px); }
   .werkzeug-mess-menue:not([hidden]) > * { animation: von-unten .22s var(--auf); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * { transition: none !important; }
+  *, ::before, ::after { transition: none !important; }
   .progress::after { animation: none; width: 100%; }
-  .sheet, .radar, .live, .bar-bottom, .bar-ziel, .mess-menue, .suggest,
-  .sheet-sec > *, .tour-angebot { animation: none !important; }
+  .sheet, .radar, .live, .bar-bottom, .bar-ziel, .mess-menue, .kartenstil-wahl, .suggest,
+  .sheet-sec > *, .tour-angebot, .merk-pin, .leaflet-popup-content-wrapper,
+  .prof-art.gleitet button::before { animation: none !important; }
+  button:active, a:active { scale: none !important; }
+}
+@supports selector(::details-content) {
+  @media (prefers-reduced-motion: reduce) { .sheet-sec::details-content { transition: none !important; } }
 }
 
 
@@ -2504,7 +2634,7 @@ body { font-variant-numeric: tabular-nums; }
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
 }
 .lz-knopf svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.lz-knopf.is-on { color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--glass)); }
+.lz-knopf.is-on { color: var(--accent); background: color-mix(in srgb, var(--accent-ton) 22%, var(--glass)); }
 .lz-messen.is-on { color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, var(--glass)); }
 .lz-einst { left: var(--gap); top: calc(var(--gap) + var(--sa-oben)); }
 .lz-zu { right: var(--gap); top: calc(var(--gap) + var(--sa-oben)); }
@@ -2659,7 +2789,7 @@ body { font-variant-numeric: tabular-nums; }
 }
 .lz-regen-knoepfe button:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 14%, transparent); }
 .lz-regen-knoepfe .lz-regen-los { flex-grow: 1.6; background: var(--accent-flaeche); color: var(--accent-ink); }
-.lz-regen-knoepfe .lz-regen-los:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, var(--text)); }
+.lz-regen-knoepfe .lz-regen-los:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-ton) 85%, var(--text)); }
 .lz-regen-knoepfe button:disabled { opacity: .38; cursor: default; }
 .lz-regen-knoepfe svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .lz-regen-knoepfe svg .voll { fill: currentColor; stroke: none; }
@@ -3045,7 +3175,7 @@ body { font-variant-numeric: tabular-nums; }
   .box-offen .lz-box-knopf, .box-offen .lz-regen-leiste { display: none; }
   .lz-tafel, .lz-regen-tafel { left: 0; right: 0; margin-inline: auto; }
   .lz-regen-leiste .lz-regen-knoepfe button:not(.lz-regen-los) { background: rgba(26, 29, 38, .92); }
-  .lz-regen-leiste .lz-regen-knoepfe .lz-regen-los { background: color-mix(in srgb, var(--accent) 26%, rgba(18, 20, 28, .94)); }
+  .lz-regen-leiste .lz-regen-knoepfe .lz-regen-los { background: color-mix(in srgb, var(--accent-ton) 26%, rgba(18, 20, 28, .94)); }
   .lz-regen-leiste .lz-regen-knoepfe button:disabled { opacity: 1; color: var(--muted-2); }
 }
 
